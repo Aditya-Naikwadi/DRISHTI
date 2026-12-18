@@ -1,0 +1,76 @@
+@import "tailwindcss";
+@theme {
+  --color-ink: #132f3a;
+  --color-tide: #007462;
+  --color-fog: #edf6f4;
+}
+@layer base {
+  body {
+    @apply m-0 bg-[#f3f7f7] font-sans text-ink antialiased;
+  }
+  h1 {
+    @apply text-3xl font-semibold tracking-tight;
+  }
+  h2 {
+    @apply text-xl font-semibold tracking-tight;
+  }
+  h3 {
+    @apply text-base font-semibold;
+  }
+  p {
+    @apply text-[14px] leading-relaxed text-slate-600;
+  }
+  small {
+    @apply text-xs text-slate-600;
+  }
+  button,
+  a {
+    @apply cursor-pointer;
+  }
+  button {
+    @apply font-semibold text-sm rounded-lg px-4 py-2.5 border border-slate-200 bg-white text-ink hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  button.primary {
+    @apply bg-tide text-white border-transparent hover:bg-teal-800;
+  }
+  button.warn {
+    @apply text-rose-800 border-rose-200 bg-rose-50 hover:bg-rose-100;
+  }
+  input:not([type="checkbox"]),
+  textarea,
+  select {
+    @apply w-full rounded-lg border border-slate-300 bg-white p-3 text-sm text-ink font-normal;
+  }
+  label {
+    @apply text-sm font-medium grid gap-2;
+  }
+}
+@layer components {
+  .panel {
+    @apply p-5 md:p-6 min-w-0 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-4;
+  }
+  .row {
+    @apply flex flex-wrap items-center justify-between gap-2;
+  }
+  .chip {
+    @apply bg-fog rounded-full text-teal-900 px-2.5 py-1 text-xs font-medium inline-flex items-center gap-1.5;
+  }
+  .eyebrow {
+    @apply uppercase tracking-[0.14em] text-xs font-bold text-tide;
+  }
+  .notice {
+    @apply bg-fog text-teal-950 rounded-xl p-3.5 text-sm leading-relaxed;
+  }
+  .subrow {
+    @apply flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3;
+  }
+}
+@media print {
+  button,
+  nav {
+    display: none !important;
+  }
+  .panel {
+    break-inside: avoid;
+  }
+}

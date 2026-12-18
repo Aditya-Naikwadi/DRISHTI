@@ -1,0 +1,24 @@
+{
+  "source": "synthetic_sos_gateway",
+  "observed_at": "2026-07-20T04:20:00Z",
+  "records": [
+    {
+      "event_id": "kol_sos_b_1",
+      "source": "synthetic_sos_gateway",
+      "community_id": "B",
+      "status": "open",
+      "observed_at": "2026-07-20T04:20:00Z",
+      "latitude": 16.7114236,
+      "longitude": 74.206905
+    },
+    {
+      "event_id": "kol_sos_b_1",
+      "source": "synthetic_sos_gateway",
+      "community_id": "B",
+      "status": "open",
+      "observed_at": "2026-07-20T04:20:00Z",
+      "latitude": 16.7114236,
+      "longitude": 74.206905
+    }
+  ]
+}

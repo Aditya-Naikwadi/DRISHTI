@@ -1,0 +1,14 @@
+{
+  "synthetic_substitution": true,
+  "substitution_note": "DRISHTI-Replanning/fixtures/ was absent on disk; this clearly synthetic scenario tests the complete 8-step bridge-closure automatic replanning workflow and commander approval.",
+  "incident_title": "[DEMO ONLY · Exercise only] Synthetic Bridge Closure Acceptance",
+  "area_name": "Kolhapur Panchganga Bridge Corridor (Synthetic)",
+  "edges": [
+    {"id": "br_s_w1", "name": "Depot -> West Approach", "from": "BR_DEP", "to": "BR_W1", "minutes": 2.0, "is_bridge": false},
+    {"id": "br_main_span", "name": "Panchganga Steel Bridge (Primary)", "from": "BR_W1", "to": "BR_E1", "minutes": 6.0, "is_bridge": true},
+    {"id": "br_detour_nh48", "name": "NH-48 South Bypass Bridge", "from": "BR_W1", "to": "BR_E1", "minutes": 14.0, "is_bridge": true},
+    {"id": "br_e1_hosp", "name": "East Bank -> Hospital Relief Site", "from": "BR_E1", "to": "BR_HOSP", "minutes": 2.0, "is_bridge": false},
+    {"id": "br_direct_flood", "name": "Submerged Causeway (Flooded)", "from": "BR_DEP", "to": "BR_HOSP", "minutes": 3.0, "is_bridge": false},
+    {"id": "br_upl_spur", "name": "Upland Safe Relief Corridor", "from": "BR_U0", "to": "BR_U1", "minutes": 9.0, "is_bridge": false}
+  ]
+}

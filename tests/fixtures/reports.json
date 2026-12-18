@@ -1,0 +1,208 @@
+{
+  "training": {
+    "Evacuation": [
+      "Trapped by rising water please evacuate our family",
+      "People stranded on the rooftop need a boat",
+      "Evacuate school children from the flooded building",
+      "Stranded near the mill no way out need pickup",
+      "Rescue needed families stuck on terrace",
+      "People trapped upstairs water is rising",
+      "Can't leave the house please send rescue",
+      "We need evacuation to a shelter",
+      "पाण्यात अडकलो आहोत बचाव करा",
+      "आम्ही छतावर अडकलो आहोत मदत पाठवा",
+      "पुरात अडकलेल्या लोकांना बाहेर काढा",
+      "बचावासाठी बोट पाठवा",
+      "पानी में फंसे हैं बचाओ",
+      "लोग छत पर फंसे हैं नाव भेजो",
+      "बाढ़ में फंसे लोगों को बाहर निकालो",
+      "हमें सुरक्षित जगह ले चलो"
+    ],
+    "Medical": [
+      "Injured man needs immediate medical care",
+      "Please send an ambulance for an injured child",
+      "Urgent medical help needed at clinic",
+      "Someone is bleeding please send medical staff",
+      "Medical emergency patient cannot breathe",
+      "A person is unconscious at the shelter",
+      "A woman has a broken leg need doctor",
+      "Patient needs emergency treatment and ambulance",
+      "रुग्णवाहिका पाठवा व्यक्ती जखमी आहे",
+      "तातडीची वैद्यकीय मदत हवी",
+      "माणूस बेशुद्ध झाला आहे",
+      "डॉक्टरांची मदत हवी रुग्ण गंभीर आहे",
+      "एक व्यक्ति घायल है एम्बुलेंस भेजो",
+      "डॉक्टर की जरूरत है खून बह रहा है",
+      "मरीज बेहोश है मदद चाहिए",
+      "तुरंत इलाज चाहिए सांस नहीं आ रही है"
+    ],
+    "Supplies": [
+      "We need food and drinking water at shelter",
+      "Food parcels and blankets required",
+      "Need clean drinking water and meals",
+      "Relief centre running out of bottled water",
+      "Send food packets and dry rations",
+      "Shelter needs baby supplies and milk",
+      "Deliver water bottles to camp",
+      "We have no food left for families",
+      "पिण्याचे पाणी आणि अन्न हवे आहे",
+      "जेवण आणि चादरी पाठवा",
+      "निवारा केंद्रात अन्नाचा तुटवडा आहे",
+      "पाण्याच्या बाटल्या पाठवा",
+      "खाना और पीने का पानी चाहिए",
+      "कंबल और राशन भेजो",
+      "शिविर में भोजन की जरूरत है",
+      "बच्चों के लिए दूध और पानी चाहिए"
+    ],
+    "Road hazard": [
+      "Bridge is closed to all vehicles",
+      "Road is blocked by debris",
+      "Underpass flooded road inaccessible",
+      "The main road washed away",
+      "Fallen tree blocking the highway",
+      "Road closed near bus depot",
+      "Bridge damaged traffic stopped",
+      "A landslide has blocked the route",
+      "रस्ता बंद आहे वाहतूक थांबली",
+      "पूल वाहतुकीसाठी बंद आहे",
+      "रस्त्यावर झाड पडले आहे",
+      "पुलावरून पाणी वाहत आहे",
+      "रास्ता बंद है वाहन नहीं जा सकते",
+      "पुल टूट गया है",
+      "सड़क पर पेड़ गिरा है",
+      "मुख्य सड़क पानी में डूबी है"
+    ]
+  },
+  "holdout": [
+    [
+      "Evacuation",
+      "We are trapped on the roof, please send a boat"
+    ],
+    [
+      "Evacuation",
+      "Families stranded upstairs require rescue"
+    ],
+    [
+      "Evacuation",
+      "छतावर लोक अडकले आहेत बाहेर काढा"
+    ],
+    [
+      "Evacuation",
+      "नाव हवी आम्ही पुरात अडकलो"
+    ],
+    [
+      "Evacuation",
+      "बच्चे स्कूल में फंसे हैं निकालो"
+    ],
+    [
+      "Evacuation",
+      "कृपया नाव भेजें हम फँसे हैं"
+    ],
+    [
+      "Medical",
+      "Ambulance required at the playground"
+    ],
+    [
+      "Medical",
+      "My father is unconscious after a fall"
+    ],
+    [
+      "Medical",
+      "जखमी मुलाला रुग्णवाहिका हवी"
+    ],
+    [
+      "Medical",
+      "वैद्यकीय मदत ताबडतोब पाठवा"
+    ],
+    [
+      "Medical",
+      "एक आदमी घायल है अस्पताल ले जाना है"
+    ],
+    [
+      "Medical",
+      "मेरी माँ को सांस लेने में कठिनाई हो रही है"
+    ],
+    [
+      "Supplies",
+      "Our camp is out of food packets"
+    ],
+    [
+      "Supplies",
+      "Can you deliver blankets tonight"
+    ],
+    [
+      "Supplies",
+      "पिण्याचे स्वच्छ पाणी मिळेल का"
+    ],
+    [
+      "Supplies",
+      "निवारा केंद्राला चादरी हव्या आहेत"
+    ],
+    [
+      "Supplies",
+      "राहत शिविर में राशन खत्म हो गया"
+    ],
+    [
+      "Supplies",
+      "बच्चों के लिए खाने का सामान भेजें"
+    ],
+    [
+      "Road hazard",
+      "A tree fell across the road and blocked traffic"
+    ],
+    [
+      "Road hazard",
+      "Stay away from the damaged bridge"
+    ],
+    [
+      "Road hazard",
+      "मुख्य रस्ता पूर्णपणे बंद झाला"
+    ],
+    [
+      "Road hazard",
+      "पुलावर वाहतूक थांबली"
+    ],
+    [
+      "Road hazard",
+      "इस रास्ते पर गाड़ी नहीं जा सकती"
+    ],
+    [
+      "Road hazard",
+      "पानी से पुल बंद हो गया"
+    ]
+  ],
+  "challenge": [
+    [
+      "Medical",
+      "Bridge open now. One passenger has chest pain and collapsed."
+    ],
+    [
+      "Supplies",
+      "No one is injured. Please send rice and biscuits."
+    ],
+    [
+      "Road hazard",
+      "गाड्या इकडून जात नाहीत. चिखल साठला आहे."
+    ],
+    [
+      "Evacuation",
+      "पानी बढ़ रहा है हमें यहाँ से ले जाओ"
+    ],
+    [
+      "Medical",
+      "Bring a medic to the west bank. Severe burns."
+    ],
+    [
+      "Road hazard",
+      "People are safe. Road surface has collapsed near market."
+    ],
+    [
+      "Supplies",
+      "We have transport but nothing to eat tonight."
+    ],
+    [
+      "Evacuation",
+      "Everyone needs to get out of this building. Help us leave."
+    ]
+  ]
+}

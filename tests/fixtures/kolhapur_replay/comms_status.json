@@ -1,0 +1,77 @@
+{
+  "source": "synthetic_comms_monitor",
+  "records": [
+    {
+      "record_id": "comms_A",
+      "community_id": "A",
+      "local_connectivity": "limited",
+      "feed_health": "healthy",
+      "heartbeat_at": "2026-07-20T04:29:00Z",
+      "coverage_window_ok": true,
+      "observed_at": "2026-07-20T04:29:00Z"
+    },
+    {
+      "record_id": "comms_B",
+      "community_id": "B",
+      "local_connectivity": "available",
+      "feed_health": "healthy",
+      "heartbeat_at": "2026-07-20T04:29:00Z",
+      "coverage_window_ok": true,
+      "observed_at": "2026-07-20T04:29:00Z"
+    },
+    {
+      "record_id": "comms_C",
+      "community_id": "C",
+      "local_connectivity": "available",
+      "feed_health": "healthy",
+      "heartbeat_at": "2026-07-20T04:29:00Z",
+      "coverage_window_ok": true,
+      "observed_at": "2026-07-20T04:29:00Z"
+    },
+    {
+      "record_id": "comms_D",
+      "community_id": "D",
+      "local_connectivity": "outage",
+      "feed_health": "healthy",
+      "heartbeat_at": "2026-07-20T04:28:00Z",
+      "coverage_window_ok": true,
+      "observed_at": "2026-07-20T04:28:00Z"
+    },
+    {
+      "record_id": "comms_E",
+      "community_id": "E",
+      "local_connectivity": "available",
+      "feed_health": "healthy",
+      "heartbeat_at": "2026-07-20T04:29:00Z",
+      "coverage_window_ok": true,
+      "observed_at": "2026-07-20T04:29:00Z"
+    },
+    {
+      "record_id": "comms_F",
+      "community_id": "F",
+      "local_connectivity": "available",
+      "feed_health": "healthy",
+      "heartbeat_at": "2026-07-20T04:29:00Z",
+      "coverage_window_ok": true,
+      "observed_at": "2026-07-20T04:29:00Z"
+    },
+    {
+      "record_id": "comms_G",
+      "community_id": "G",
+      "local_connectivity": "available",
+      "feed_health": "failed",
+      "heartbeat_at": "2026-07-20T04:05:00Z",
+      "coverage_window_ok": false,
+      "observed_at": "2026-07-20T04:05:00Z"
+    },
+    {
+      "record_id": "comms_H",
+      "community_id": "H",
+      "local_connectivity": "available",
+      "feed_health": "healthy",
+      "heartbeat_at": "2026-07-20T04:29:00Z",
+      "coverage_window_ok": true,
+      "observed_at": "2026-07-20T04:29:00Z"
+    }
+  ]
+}

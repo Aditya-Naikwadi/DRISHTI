@@ -1,0 +1,33 @@
+{
+  "synthetic_substitution": true,
+  "substitution_note": "Generated synthetic Kolhapur replay fixture because DRISHTI-Check/fixtures/kolhapur_replay was absent.",
+  "incident_id": "inc_replay_kolhapur",
+  "title": "[REPLAY \u00b7 Synthetic Kolhapur Substitution] Panchganga Flood Assessment",
+  "as_of_utc": "2026-07-20T04:30:00Z",
+  "incident_started_utc": "2026-07-20T03:30:00Z",
+  "flood_raster": {
+    "file": "gfm_flood_mask.tif",
+    "observed_at": "2026-07-20T03:00:00Z",
+    "band": 1,
+    "class_map": {
+      "1": "flood",
+      "0": "non_flood",
+      "255": "ignore"
+    },
+    "nodata": 255,
+    "source": "synthetic_s1_gfm_replay"
+  },
+  "vv_vh_context": {
+    "file": "s1_vv_vh_context.tif",
+    "observed_at": "2026-07-20T03:00:00Z"
+  },
+  "exercise_thresholds": {
+    "min_valid_coverage_pct": 80.0,
+    "min_flood_cells": 10,
+    "min_flooded_fraction": 0.1,
+    "max_observation_age_minutes": 360,
+    "review_window_minutes": 30,
+    "heartbeat_max_age_minutes": 5,
+    "comms_max_age_minutes": 30
+  }
+}

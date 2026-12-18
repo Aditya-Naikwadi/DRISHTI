@@ -1,0 +1,23 @@
+{
+  "source": "synthetic_evac_register",
+  "records": [
+    {
+      "record_id": "evac_d_partial",
+      "community_id": "D",
+      "scope": "partial",
+      "status": "partial",
+      "recorded_count": 450,
+      "verified": true,
+      "observed_at": "2026-07-20T04:05:00Z"
+    },
+    {
+      "record_id": "evac_e_full",
+      "community_id": "E",
+      "scope": "community_wide",
+      "status": "complete",
+      "recorded_count": 940,
+      "verified": true,
+      "observed_at": "2026-07-20T04:12:00Z"
+    }
+  ]
+}

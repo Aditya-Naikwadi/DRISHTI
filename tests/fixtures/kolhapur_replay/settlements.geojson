@@ -1,0 +1,310 @@
+{
+  "type": "FeatureCollection",
+  "synthetic": true,
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "community_id": "A",
+        "name": "Shiroli Ward A (Synthetic)",
+        "population_total": 3500,
+        "source": "synthetic_census_kolhapur_2021",
+        "reference_year": 2021,
+        "representative_point": false
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              74.20550179,
+              16.71051431
+            ],
+            [
+              74.20549431,
+              16.71232209
+            ],
+            [
+              74.20361839,
+              16.71231488
+            ],
+            [
+              74.20362589,
+              16.71050709
+            ],
+            [
+              74.20550179,
+              16.71051431
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "community_id": "B",
+        "name": "Prayag Chikhli B (Synthetic)",
+        "population_total": 1800,
+        "source": "synthetic_census_kolhapur_2021",
+        "reference_year": 2021,
+        "representative_point": false
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              74.20784666,
+              16.7105233
+            ],
+            [
+              74.2078392,
+              16.71233109
+            ],
+            [
+              74.20596329,
+              16.71232389
+            ],
+            [
+              74.20597076,
+              16.71051611
+            ],
+            [
+              74.20784666,
+              16.7105233
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "community_id": "C",
+        "name": "Haldi Kandalgaon C (Synthetic)",
+        "population_total": 1200,
+        "source": "synthetic_census_kolhapur_2021",
+        "reference_year": 2021,
+        "representative_point": false
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              74.21019154,
+              16.71053227
+            ],
+            [
+              74.2101841,
+              16.71234006
+            ],
+            [
+              74.20830818,
+              16.71233289
+            ],
+            [
+              74.20831564,
+              16.7105251
+            ],
+            [
+              74.21019154,
+              16.71053227
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "community_id": "D",
+        "name": "Ambewadi Outage Sector D (Synthetic)",
+        "population_total": 2100,
+        "source": "synthetic_census_kolhapur_2021",
+        "reference_year": 2021,
+        "representative_point": false
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              74.21253641,
+              16.71054122
+            ],
+            [
+              74.212529,
+              16.71234901
+            ],
+            [
+              74.21065308,
+              16.71234185
+            ],
+            [
+              74.21066051,
+              16.71053407
+            ],
+            [
+              74.21253641,
+              16.71054122
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "community_id": "E",
+        "name": "Chikhli Evacuated Ward E (Synthetic)",
+        "population_total": 950,
+        "source": "synthetic_census_kolhapur_2021",
+        "reference_year": 2021,
+        "representative_point": false
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              74.21488129,
+              16.71055014
+            ],
+            [
+              74.2148739,
+              16.71235793
+            ],
+            [
+              74.21299798,
+              16.71235079
+            ],
+            [
+              74.21300539,
+              16.710543
+            ],
+            [
+              74.21488129,
+              16.71055014
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "community_id": "F",
+        "name": "Masked Riverbed Pocket F (Synthetic)",
+        "population_total": 640,
+        "source": "synthetic_census_kolhapur_2021",
+        "reference_year": 2021,
+        "representative_point": false
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              74.21722617,
+              16.71055903
+            ],
+            [
+              74.2172188,
+              16.71236682
+            ],
+            [
+              74.21534288,
+              16.71235971
+            ],
+            [
+              74.21535027,
+              16.71055192
+            ],
+            [
+              74.21722617,
+              16.71055903
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "community_id": "G",
+        "name": "Nandwal Dark Feed Ward G (Synthetic)",
+        "population_total": 1400,
+        "source": "synthetic_census_kolhapur_2021",
+        "reference_year": 2021,
+        "representative_point": false
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              74.20551301,
+              16.70780263
+            ],
+            [
+              74.20550553,
+              16.70961041
+            ],
+            [
+              74.20362964,
+              16.7096032
+            ],
+            [
+              74.20363714,
+              16.70779541
+            ],
+            [
+              74.20551301,
+              16.70780263
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "community_id": "H",
+        "name": "Upland Dry Ridge H (Synthetic)",
+        "population_total": 880,
+        "source": "synthetic_census_kolhapur_2021",
+        "reference_year": 2021,
+        "representative_point": false
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              74.20785785,
+              16.70781162
+            ],
+            [
+              74.20785039,
+              16.70961941
+            ],
+            [
+              74.2059745,
+              16.70961222
+            ],
+            [
+              74.20598198,
+              16.70780443
+            ],
+            [
+              74.20785785,
+              16.70781162
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

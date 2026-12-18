@@ -1,0 +1,15 @@
+fastapi==0.141.1
+pydantic==2.13.4
+uvicorn==0.52.1
+websockets==16.0
+psycopg[binary]==3.2.12
+scikit-learn==1.8.0
+networkx==3.5
+ortools==9.14.6206
+httpx==0.28.1
+rasterio==1.4.4
+shapely==2.2.0
+geopandas==1.2.1
+python-multipart==0.0.22
+pillow==11.3.0
+torch==2.9.1

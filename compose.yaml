@@ -1,0 +1,79 @@
+services:
+  db:
+    image: postgis/postgis:17-3.7
+    environment:
+      POSTGRES_DB: drishti_pilot
+      POSTGRES_USER: drishti
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Run init.py first}
+    volumes:
+      - pilot_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U drishti -d drishti_pilot -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    build:
+      context: .
+      target: runtime
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://drishti:${DB_PASSWORD:?Run init.py first}@db:5432/drishti_pilot
+      PILOT_SCHEMA: ${PILOT_SCHEMA:-pilot}
+    command: ["python", "-m", "api.migrate"]
+    restart: "no"
+
+  web:
+    build:
+      context: .
+      target: runtime
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://drishti:${DB_PASSWORD:?Run init.py first}@db:5432/drishti_pilot
+      PILOT_SCHEMA: ${PILOT_SCHEMA:-pilot}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://127.0.0.1:8000,http://localhost:8000}
+      REQUIRE_TLS: ${REQUIRE_TLS:-false}
+      MAP_CENTER_LAT: ${MAP_CENTER_LAT:-19.239}
+      MAP_CENTER_LON: ${MAP_CENTER_LON:-73.130}
+      MAP_ZOOM: ${MAP_ZOOM:-13}
+      MANIFEST_POLL_MS: ${MANIFEST_POLL_MS:-5000}
+      GRID_CELL_METRES: ${GRID_CELL_METRES:-250}
+      MIN_COVERAGE_RATIO: ${MIN_COVERAGE_RATIO:-0.5}
+      RASTER_TILE_DIR: /tmp/drishti_tiles
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  worker:
+    build:
+      context: .
+      target: runtime
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://drishti:${DB_PASSWORD:?Run init.py first}@db:5432/drishti_pilot
+      PILOT_SCHEMA: ${PILOT_SCHEMA:-pilot}
+      IMD_ENABLED: ${IMD_ENABLED:-false}
+      IMD_STATE_ID: ${IMD_STATE_ID:-21}
+      IMD_STATION_ID: ${IMD_STATION_ID:-}
+      IMD_HEADER_NAME: ${IMD_HEADER_NAME:-Authorization}
+      IMD_HEADER_VALUE: ${IMD_HEADER_VALUE:-}
+      OPEN_METEO_ENABLED: ${OPEN_METEO_ENABLED:-false}
+      COPERNICUS_ENABLED: ${COPERNICUS_ENABLED:-false}
+      COPERNICUS_CLIENT_ID: ${COPERNICUS_CLIENT_ID:-}
+      COPERNICUS_CLIENT_SECRET: ${COPERNICUS_CLIENT_SECRET:-}
+      PILOT_BBOX: ${PILOT_BBOX:-73.08,19.19,73.18,19.29}
+      GRID_CELL_METRES: ${GRID_CELL_METRES:-250}
+      MIN_COVERAGE_RATIO: ${MIN_COVERAGE_RATIO:-0.5}
+      RASTER_TILE_DIR: /tmp/drishti_tiles
+      WORKER_LOOP_SECONDS: ${WORKER_LOOP_SECONDS:-60}
+      WORKER_POLL_MINUTES: ${WORKER_POLL_MINUTES:-15}
+    command: ["python", "-m", "api.worker"]
+
+volumes:
+  pilot_pg:

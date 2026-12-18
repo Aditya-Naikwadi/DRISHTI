@@ -1,0 +1,1 @@
+Optional reference snapshots appear here. Use python -m tools.import_data from the project root. Files named weather.json, roads.json and radar.json take effect on the next desk login. Keep keys and personal data out of this folder.

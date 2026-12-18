@@ -1,0 +1,29 @@
+{
+  "source": "synthetic_field_teams",
+  "records": [
+    {
+      "record_id": "team_obs_c_1",
+      "community_id": "C",
+      "team_id": "tm_kol_alpha",
+      "verified_status": "verified",
+      "scope": "community_wide",
+      "outcome": "contact_confirmed",
+      "observed_at": "2026-07-20T04:18:00Z",
+      "notes": "Ward coordinator met gram panchayat officials across all lanes.",
+      "latitude": 16.7114326,
+      "longitude": 74.2092499
+    },
+    {
+      "record_id": "team_obs_d_single",
+      "community_id": "D",
+      "team_id": "tm_kol_beta",
+      "verified_status": "verified",
+      "scope": "single_household",
+      "outcome": "contact_confirmed",
+      "observed_at": "2026-07-20T04:10:00Z",
+      "notes": "Spoke to one outer gate household only; rest of settlement unreachable.",
+      "latitude": 16.7114415,
+      "longitude": 74.2115948
+    }
+  ]
+}

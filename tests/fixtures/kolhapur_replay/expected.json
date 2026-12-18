@@ -1,0 +1,45 @@
+{
+  "A": {
+    "state": "check_contact",
+    "population_total": 3500,
+    "flood_cells": 244,
+    "valid_cells": 390,
+    "total_cells": 400,
+    "estimated_trapped": null
+  },
+  "B": {
+    "state": "sos_received",
+    "unique_sos_count": 1,
+    "estimated_trapped": null
+  },
+  "C": {
+    "state": "contact_verified",
+    "estimated_trapped": null
+  },
+  "D": {
+    "state": "check_contact",
+    "local_connectivity": "outage",
+    "evacuation_state": "partial",
+    "estimated_trapped": null
+  },
+  "E": {
+    "state": "evacuation_recorded",
+    "estimated_trapped": null
+  },
+  "F": {
+    "state": "exposure_unknown",
+    "valid_cells": 0,
+    "flooded_fraction": null,
+    "estimated_trapped": null
+  },
+  "G": {
+    "state": "reporting_unavailable",
+    "sos_count": null,
+    "estimated_trapped": null
+  },
+  "H": {
+    "state": "below_demo_threshold",
+    "flood_cells": 0,
+    "estimated_trapped": null
+  }
+}
