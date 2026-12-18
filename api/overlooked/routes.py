@@ -181,9 +181,9 @@ async def upload_incident_evidence_file(
                     q,
                     incident_id=incident_id,
                     trigger_event_id=None,
-                    replan_reason=f"Opportunity 1 evidence update ({body.evidence_type}) synchronized into rescue plan",
+                    replan_reason=f"Opportunity 1 evidence update ({evidence_type}) synchronized into rescue plan",
                     actor_id=user["id"],
-                    is_demo=(body.data_mode != "live"),
+                    is_demo=(data_mode != "live"),
                     initial_approved=False,
                 )
             _flush_outbox(q, incident_id, "drishti.overlooked_assessed", "incident", incident_id, 1)
