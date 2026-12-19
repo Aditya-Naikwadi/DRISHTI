@@ -1,26 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Send,
-  RefreshCcw,
+  ArrowRight,
+  Bell,
+  Building2,
+  Cloud,
+  FileText,
+  Home,
+  Map as MapIcon,
   MapPin,
-  Navigation,
-  Trash2,
-  CheckCircle2,
-  Clock,
-  ShieldAlert,
-  Wifi,
-  WifiOff,
-  Download,
   Mic,
+  MoreHorizontal,
+  Send,
+  ShieldAlert,
   Square,
+  Users,
   Volume2,
-  Zap,
 } from "lucide-react";
 import {
+  ApiError,
   api,
   clearCitizenDeviceData,
+  clearReceivedHistoryOnly,
   deleteAudioBlob,
+  deleteCitizenDraft,
   formatIST,
+  isStorageQuotaError,
   loadAudioBlob,
   loadCitizenDrafts,
   loadGeoCache,
@@ -28,299 +32,128 @@ import {
   saveAudioBlob,
   saveCitizenDraft,
   saveGeoCache,
+  shortLocalRef,
   type CitizenDraft,
   type CitizenGeoCache,
+  type TrackReportResponse,
 } from "./client";
-import { MapLibreView } from "./map/MapLibreView";
-
-type Lang = "en" | "mr" | "hi";
+import type { LocalLandmarkOption } from "./map/MapView";
+import { CitizenLocationPicker } from "./citizen/CitizenLocationPicker";
+import { CitizenAreaMap } from "./citizen/CitizenAreaMap";
+import { CitizenHazardView } from "./citizen/CitizenHazardView";
+import { CitizenMoreView } from "./citizen/CitizenMoreView";
+import {
+  CitizenAlertDetail,
+  CitizenAlertsList,
+  CitizenShelterDetail,
+  CitizenSheltersDirectory,
+} from "./citizen/CitizenPublicViews";
+import type { AlertFilter } from "./citizen/publicFeedsLogic";
+import {
+  CitizenOfflineQueue,
+  CitizenReceiptDetail,
+  CitizenReportsList,
+  type ReportsListFilter,
+} from "./citizen/CitizenReportViews";
+import {
+  applyCitizenAccessibilityPrefs,
+  buildReportApiBody,
+  CITIZEN_TEXT,
+  createDraftFromForm,
+  deliveryStatusLabel,
+  getDeliveryStatus,
+  INITIAL_CITIZEN_FORM,
+  isPermanentValidationStatus,
+  loadCitizenPrefs,
+  MAX_REPORT_CHARS,
+  mergeTrackResponse,
+  rescueStatusSummary,
+  saveCitizenPrefs,
+  sortReportsPendingFirst,
+  validateCitizenForm,
+  type CitizenFormDraft,
+  type CitizenLang,
+  type CitizenPreferences,
+  type CitizenSubView,
+} from "./citizen/citizenLogic";
+import {
+  ErrorState,
+  LanguagePicker,
+  StatusStrip,
+} from "./shared";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-const T: Record<Lang, Record<string, string>> = {
-  en: {
-    title: "Request help",
-    subtitle: "Offline-first PWA · Pilot desk · No connection to external emergency services.",
-    online: "Online",
-    offline: "Offline · saving locally to IndexedDB",
-    installApp: "Install SOS App",
-    lowBw: "Low-bandwidth compact mode",
-    lowBwHint: "Skips map tiles and defers voice attachment until requested or bandwidth improves.",
-    cachedGeo: "Cached landmarks & shelters",
-    syncGeo: "Refresh offline map cache",
-    noGeoCache: "No cached geography yet. Connect briefly once to cache verified shelters & landmarks.",
-    incidentOpt: "Active incident (optional)",
-    incidentAuto: "General / Unassigned Emergency Intake",
-    helpType: "Help needed",
-    evacuation: "Evacuation / Rescue",
-    medical: "Medical emergency",
-    supplies: "Food / Water / Supplies",
-    road_hazard: "Road / Bridge hazard",
-    other: "Other urgent need",
-    locMode: "Location method",
-    gps: "Device GPS (opt-in)",
-    pin: "Drop map pin (online + offline grid)",
-    landmark: "Landmark / Cached Place",
-    unknown: "Location unknown (send immediately)",
-    getGps: "Use current GPS",
-    landmarkLabel: "Landmark or area description",
-    landmarkPh: "Street, school, bridge, or ward name",
-    consent:
-      "Privacy notice: Coordinates & voice clips stay private to your tracking secret locally until synced, and are accessible only to authorized Command reviewers (retained up to 30 days).",
-    message: "What is happening?",
-    messagePh: "Describe the situation in your own words (English, Marathi, or Hindi)",
-    voiceLabel: "Voice message (optional · uploaded separately so text SOS never waits)",
-    voiceStart: "Record voice note",
-    voiceStop: "Stop recording",
-    voiceClear: "Discard voice note",
-    voiceUnavailable: "Microphone unavailable or permission denied. Text SOS still sends immediately.",
-    headcount: "People needing help (leave blank if unknown)",
-    danger: "Immediate danger to life reported",
-    contact: "Optional contact preference",
-    contactPh: "Optional callback number or note",
-    extraNeeds: "Additional needs (select any that apply)",
-    accessLabel: "Accessibility support needed (optional)",
-    accessPh: "e.g. wheelchair, stretcher, medical device, elderly",
-    onsetLabel: "When did this situation start? (optional)",
-    submit: "Send SOS report",
-    saveOffline: "Save SOS offline (PENDING until server confirms)",
-    myReports: "My reports & delivery status",
-    refresh: "Sync / Retry now",
-    clear: "Wipe device data",
-    empty: "No reports saved on this device yet.",
-    pendingBadge: "PENDING · Unsent on device",
-    deliveredBadge: "DELIVERED TO SERVER",
-    queuedNote: "Saved in IndexedDB · NOT YET DELIVERED. Will retry automatically when connectivity returns.",
-    noAutoDispatch: "Submission stores your request for human review; it does not confirm rescue team dispatch.",
-    uploadAudioNow: "Upload deferred voice clip",
-  },
-  mr: {
-    title: "मदतीची विनंती",
-    subtitle: "ऑफलाइन-फर्स्ट PWA · पायलट डेस्क · बाह्य आपत्कालीन सेवांशी जोडलेले नाही.",
-    online: "ऑनलाइन",
-    offline: "ऑफलाइन · डिव्हाइसवर IndexedDB मध्ये सुरक्षित",
-    installApp: "SOS अ‍ॅप इन्स्टॉल करा",
-    lowBw: "कमी इंटरनेट (Low-bandwidth) मोड",
-    lowBwHint: "नकाशा टाइल्स टाळते आणि ऑडिओ फाइल मुख्य मजकूर पोहोचल्यानंतर वेगळी पाठवते.",
-    cachedGeo: "ऑफलाइन साठवलेली ठिकाणे व निवारा केंद्रे",
-    syncGeo: "ऑफलाइन नकाशा माहिती अद्ययावत करा",
-    noGeoCache: "अद्याप ऑफलाइन ठिकाणे साठवलेली नाहीत. एकदा ऑनलाइन येऊन माहिती जतन करा.",
-    incidentOpt: "सक्रिय आपत्ती (ऐच्छिक)",
-    incidentAuto: "सामान्य / मुख्य कक्ष नोंदणी",
-    helpType: "कोणती मदत हवी आहे",
-    evacuation: "बचाव / सुरक्षित स्थलांतर",
-    medical: "वैद्यकीय आणीबाणी",
-    supplies: "अन्न / पाणी / साहित्य",
-    road_hazard: "रस्ता / पूल धोका",
-    other: "इतर तातडीची गरज",
-    locMode: "ठिकाण कळवण्याची पद्धत",
-    gps: "GPS वापरून (परवानगीसह)",
-    pin: "नकाशावर पिन लावा (ऑफलाइन ग्रिडसह)",
-    landmark: "ठिकाणाचा संदर्भ / साठवलेली खूण",
-    unknown: "ठिकाण माहिती नाही (त्वरित पाठवा)",
-    getGps: "सध्याचे GPS घ्या",
-    landmarkLabel: "जवळची खूण किंवा परिसराचे नाव",
-    landmarkPh: "रस्ता, शाळा, पूल किंवा वॉर्डचे नाव",
-    consent:
-      "गोपनीयता सूचना: तुमचे GPS निर्देशांक व ध्वनी संदेश तुमच्या खाजगी ट्रॅकिंग कीद्वारे केवळ अधिकृत कमांड अधिकाऱ्यांसाठी ३० दिवसांपर्यंत सुरक्षित ठेवले जातात.",
-    message: "नेमकी परिस्थिती काय आहे?",
-    messagePh: "तुमच्या शब्दांत परिस्थिती लिहा (मराठी, हिंदी किंवा इंग्रजी)",
-    voiceLabel: "ध्वनी संदेश (ऐच्छिक · मजकूर अहवाल थांबू नये म्हणून वेगळा पाठवला जातो)",
-    voiceStart: "आवाज रेकॉर्ड करा",
-    voiceStop: "रेकॉर्डिंग थांबवा",
-    voiceClear: "रेकॉर्डिंग पुसा",
-    voiceUnavailable: "मायक्रोफोन उपलब्ध नाही किंवा परवानगी नाकारली आहे. मजकूर अहवाल त्वरित पाठवता येईल.",
-    headcount: "मदतीची गरज असलेले लोक (माहित नसल्यास रिकामे ठेवा)",
-    danger: "तातडीचा जीवित धोका आहे",
-    contact: "संपर्क पसंती (ऐच्छिक)",
-    contactPh: "ऐच्छिक फोन नंबर किंवा टीप",
-    extraNeeds: "इतर गरजा (लागू असलेले निवडा)",
-    accessLabel: "प्रवेशयोग्यता / विशेष मदत (ऐच्छिक)",
-    accessPh: "उदा. व्हीलचेअर, स्ट्रेचर, वृद्ध, औषधोपचार उपकरण",
-    onsetLabel: "परिस्थिती केव्हा सुरू झाली? (ऐच्छिक)",
-    submit: "मदत संदेश पाठवा",
-    saveOffline: "ऑफलाइन जतन करा (सर्व्हर पुष्टीपर्यंत प्रलंबित)",
-    myReports: "माझे अहवाल आणि स्थिती",
-    refresh: "पुन्हा प्रयत्न / सिंक करा",
-    clear: "डिव्हाइस डेटा पुसा",
-    empty: "या डिव्हाइसवर अद्याप कोणताही अहवाल जतन केलेला नाही.",
-    pendingBadge: "प्रलंबित (PENDING) · अद्याप पोहोचलेला नाही",
-    deliveredBadge: "सर्व्हरवर प्राप्त (DELIVERED)",
-    queuedNote: "IndexedDB मध्ये सुरक्षित · सर्व्हरची पावती मिळेपर्यंत पोहोचल्याची खात्री नाही. इंटरनेट आल्यावर आपोआप पाठवले जाईल.",
-    noAutoDispatch: "अहवाल कमांड रिव्ह्यूसाठी नोंदवला जातो; पथक रवाना झाल्याची ही स्वयंचलित खात्री नाही.",
-    uploadAudioNow: "प्रलंबित आवाज फाइल पाठवा",
-  },
-  hi: {
-    title: "सहायता अनुरोध",
-    subtitle: "ऑफ़लाइन-फर्स्ट PWA · पायलट डेस्क · बाहरी आपातकालीन सेवाओं से जुड़ा नहीं है।",
-    online: "ऑनलाइन",
-    offline: "ऑफ़लाइन · डिवाइस पर IndexedDB में सुरक्षित",
-    installApp: "SOS ऐप इंस्टॉल करें",
-    lowBw: "कम इंटरनेट (Low-bandwidth) मोड",
-    lowBwHint: "भारी मानचित्र टाइल्स छोड़ता है और ऑडियो फ़ाइल को मुख्य SOS के बाद अलग से अपलोड करता है।",
-    cachedGeo: "ऑफ़लाइन सहेजे गए स्थान और आश्रय केंद्र",
-    syncGeo: "ऑफ़लाइन मानचित्र डेटा ताज़ा करें",
-    noGeoCache: "अभी कोई ऑफ़लाइन स्थान सहेजा नहीं गया है। एक बार ऑनलाइन होकर सहेजें।",
-    incidentOpt: "सक्रिय आपदा (वैकल्पिक)",
-    incidentAuto: "सामान्य / मुख्य कक्ष पंजीकरण",
-    helpType: "किस सहायता की आवश्यकता है",
-    evacuation: "बचाव / सुरक्षित निकासी",
-    medical: "चिकित्सा आपातकाल",
-    supplies: "भोजन / पानी / सामग्री",
-    road_hazard: "सड़क / पुल खतरा",
-    other: "अन्य तत्काल आवश्यकता",
-    locMode: "स्थान बताने का तरीका",
-    gps: "डिवाइस GPS (अनुमति से)",
-    pin: "मानचित्र पिन लगाएँ (ऑफ़लाइन ग्रिड सहित)",
-    landmark: "स्थान / सहेजा गया लैंडमार्क",
-    unknown: "स्थान ज्ञात नहीं (तुरंत भेजें)",
-    getGps: "वर्तमान GPS प्राप्त करें",
-    landmarkLabel: "नज़दीकी पहचान या क्षेत्र का नाम",
-    landmarkPh: "सड़क, स्कूल, पुल या वार्ड का नाम",
-    consent:
-      "गोपनीयता सूचना: निर्देशांक और ध्वनि संदेश केवल अधिकृत कमांड समीक्षा के लिए (अधिकतम 30 दिन) सुरक्षित रखे जाते हैं।",
-    message: "क्या स्थिति है?",
-    messagePh: "अपनी भाषा में स्थिति लिखें (हिंदी, मराठी या अंग्रेज़ी)",
-    voiceLabel: "आवाज़ संदेश (वैकल्पिक · टेक्स्ट SOS में देरी न हो इसलिए अलग अपलोड होता है)",
-    voiceStart: "आवाज़ रिकॉर्ड करें",
-    voiceStop: "रिकॉर्डिंग रोकें",
-    voiceClear: "रिकॉर्डिंग हटाएँ",
-    voiceUnavailable: "माइक्रोफ़ोन उपलब्ध नहीं है। टेक्स्ट SOS बिना रुके तुरंत भेजा जाएगा।",
-    headcount: "प्रभावित लोगों की संख्या (अज्ञात होने पर खाली छोड़ें)",
-    danger: "तत्काल जान का खतरा है",
-    contact: "संपर्क विकल्प (वैकल्पिक)",
-    contactPh: "वैकल्पिक फ़ोन नंबर या नोट",
-    extraNeeds: "अतिरिक्त आवश्यकताएँ (जो लागू हों चुनें)",
-    accessLabel: "सुगम्यता / विशेष सहायता (वैकल्पिक)",
-    accessPh: "जैसे व्हीलचेयर, स्ट्रेचर, बुजुर्ग, चिकित्सा सहायता",
-    onsetLabel: "यह स्थिति कब शुरू हुई? (वैकल्पिक)",
-    submit: "SOS रिपोर्ट भेजें",
-    saveOffline: "ऑफ़लाइन सहेजें (सर्वर पुष्टि तक लंबित)",
-    myReports: "मेरी रिपोर्ट और डिलीवरी स्थिति",
-    refresh: "पुनः प्रयास / सिंक करें",
-    clear: "डिवाइस डेटा साफ़ करें",
-    empty: "इस डिवाइस पर अभी कोई रिपोर्ट सहेजी नहीं गई है।",
-    pendingBadge: "लंबित (PENDING) · डिवाइस पर सहेजी गई",
-    deliveredBadge: "सर्वर पर प्राप्त (DELIVERED)",
-    queuedNote: "IndexedDB में सहेजा गया · सर्वर पावती मिलने तक डिलीवरी की पुष्टि नहीं है। इंटरनेट आने पर स्वतः भेजा जाएगा।",
-    noAutoDispatch: "रिपोर्ट केवल कमांड समीक्षा के लिए दर्ज होती है; यह बचाव दल रवाना होने की स्वचालित पुष्टि नहीं है।",
-    uploadAudioNow: "लंबित आवाज़ क्लिप भेजें",
-  },
-};
-
-function randomHex32(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) =>
-    x.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
-function OfflinePinGrid({
+export function Citizen({
   viewport,
-  geoCache,
-  pin,
-  onPick,
+  walkthroughActive = false,
+  subView = "home",
+  onSubViewChange,
 }: {
   viewport: { lat: number; lon: number; zoom: number };
-  geoCache: CitizenGeoCache | null;
-  pin: { lat: number; lon: number } | null;
-  onPick: (lat: number, lon: number, label?: string) => void;
+  walkthroughActive?: boolean;
+  subView?: CitizenSubView;
+  onSubViewChange?: (sv: CitizenSubView) => void;
 }) {
-  const minLon = viewport.lon - 0.05;
-  const maxLon = viewport.lon + 0.05;
-  const minLat = viewport.lat - 0.04;
-  const maxLat = viewport.lat + 0.04;
-  const W = 520;
-  const H = 220;
-  const px = (lon: number) => 24 + ((lon - minLon) / (maxLon - minLon)) * (W - 48);
-  const py = (lat: number) => H - 24 - ((lat - minLat) / (maxLat - minLat)) * (H - 48);
+  const [prefs, setPrefs] = useState<CitizenPreferences>(() => {
+    const lowNet =
+      typeof navigator !== "undefined" &&
+      Boolean(
+        (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection?.saveData ||
+          (navigator as Navigator & { connection?: { effectiveType?: string } }).connection?.effectiveType === "2g" ||
+          (navigator as Navigator & { connection?: { effectiveType?: string } }).connection?.effectiveType === "slow-2g",
+      );
+    return loadCitizenPrefs(lowNet);
+  });
+  const lang = prefs.lang;
+  const lowBw = prefs.lowDataMode;
+  const t = CITIZEN_TEXT[lang];
 
-  return (
-    <div className="space-y-1">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="w-full h-52 rounded-xl border border-slate-300 bg-slate-50 cursor-crosshair touch-none"
-        role="img"
-        aria-label="Offline coordinate selector over cached landmarks"
-        onClick={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const xNorm = Math.max(0, Math.min(1, ((e.clientX - rect.left) / rect.width) * W));
-          const yNorm = Math.max(0, Math.min(1, ((e.clientY - rect.top) / rect.height) * H));
-          const lon = minLon + ((xNorm - 24) / (W - 48)) * (maxLon - minLon);
-          const lat = maxLat - ((yNorm - 24) / (H - 48)) * (maxLat - minLat);
-          onPick(Number(lat.toFixed(6)), Number(lon.toFixed(6)));
-        }}
-      >
-        <rect x={0} y={0} width={W} height={H} fill="#f8fafc" />
-        {[0.25, 0.5, 0.75].map((f) => (
-          <g key={f}>
-            <line x1={W * f} y1={16} x2={W * f} y2={H - 16} stroke="#e2e8f0" strokeDasharray="3 3" />
-            <line x1={16} y1={H * f} x2={W - 16} y2={H * f} stroke="#e2e8f0" strokeDasharray="3 3" />
-          </g>
-        ))}
-        <text x={14} y={18} fontSize="11" fill="#334155" fontWeight="600">
-          Offline / Low-Bandwidth Pin Grid (tap anywhere to drop GPS pin)
-        </text>
-        {(geoCache?.sites || []).map((s) => (
-          <g key={s.id}>
-            <circle cx={px(s.longitude)} cy={py(s.latitude)} r={5} fill="#0f766e" />
-            <text x={px(s.longitude) + 7} y={py(s.latitude) + 3} fontSize="10" fill="#0f172a">
-              {s.name}
-            </text>
-          </g>
-        ))}
-        {(geoCache?.communities || []).map((c) => (
-          <g key={c.community_id}>
-            <rect x={px(c.centroid_lon) - 4} y={py(c.centroid_lat) - 4} width={8} height={8} fill="#0284c7" />
-            <text x={px(c.centroid_lon) + 7} y={py(c.centroid_lat) + 3} fontSize="10" fill="#0369a1">
-              {c.name}
-            </text>
-          </g>
-        ))}
-        {pin && (
-          <g>
-            <circle cx={px(pin.lon)} cy={py(pin.lat)} r={7} fill="#e11d48" stroke="#ffffff" strokeWidth={2} />
-            <text x={px(pin.lon) + 9} y={py(pin.lat) + 3} fontSize="10" fill="#9f1239" fontWeight="700">
-              Selected Pin
-            </text>
-          </g>
-        )}
-      </svg>
-    </div>
-  );
-}
+  const updatePrefs = useCallback((patch: Partial<CitizenPreferences>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveCitizenPrefs(next);
+      applyCitizenAccessibilityPrefs(next);
+      return next;
+    });
+  }, []);
 
-export function Citizen({ viewport }: { viewport: { lat: number; lon: number; zoom: number } }) {
-  const [lang, setLang] = useState<Lang>("en");
-  const t = T[lang];
+  const setLang = useCallback((nextLang: CitizenLang) => updatePrefs({ lang: nextLang }), [updatePrefs]);
+
+  useEffect(() => {
+    applyCitizenAccessibilityPrefs(prefs);
+  }, [prefs]);
 
   const [online, setOnline] = useState<boolean>(typeof navigator !== "undefined" ? navigator.onLine : true);
-  const [lowBw, setLowBw] = useState<boolean>(() => {
-    const nav = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } };
-    return Boolean(nav.connection?.saveData || nav.connection?.effectiveType === "2g" || nav.connection?.effectiveType === "slow-2g");
-  });
+  const [wsConnected, setWsConnected] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [geoCache, setGeoCache] = useState<CitizenGeoCache | null>(null);
-  const [selectedIncidentId, setSelectedIncidentId] = useState("");
 
   const [rows, setRows] = useState<CitizenDraft[]>([]);
   const [quarantinedCount, setQuarantinedCount] = useState(0);
-  const [helpType, setHelpType] = useState<CitizenDraft["help_type"]>("evacuation");
-  const [locMode, setLocMode] = useState<CitizenDraft["location_mode"]>("landmark");
-  const [landmark, setLandmark] = useState("");
-  const [coords, setCoords] = useState<{ lat: number; lon: number; accuracy_m: number | null; observed_at: string } | null>(null);
-  const [locError, setLocError] = useState("");
-  const [message, setMessage] = useState("");
-  const [headcount, setHeadcount] = useState("");
-  const [danger, setDanger] = useState(false);
-  const [contactPref, setContactPref] = useState("");
-  const [extraNeeds, setExtraNeeds] = useState<string[]>([]);
-  const [accessSupport, setAccessSupport] = useState("");
-  const [onsetAt, setOnsetAt] = useState("");
+  const [storageError, setStorageError] = useState("");
+  const [note, setNote] = useState("");
 
-  // Voice recording state (stored in IndexedDB and uploaded separately after SOS receipt)
+  // Persistent form state survives language changes & location picker roundtrips
+  const [form, setForm] = useState<CitizenFormDraft>(INITIAL_CITIZEN_FORM);
+  const [editingDraftKey, setEditingDraftKey] = useState<string | null>(null);
+  const [showMoreDetails, setShowMoreDetails] = useState(false);
+  const [submitErrors, setSubmitErrors] = useState<string[]>([]);
+  const [recentAckId, setRecentAckId] = useState<string | null>(null);
+
+  // Reports list filter & detail selection (never stored in URL!)
+  const [listFilter, setListFilter] = useState<ReportsListFilter>("all");
+  const [selectedDetailKey, setSelectedDetailKey] = useState<string>("");
+  const [alertFilter, setAlertFilter] = useState<AlertFilter>("current");
+  const [selectedOfficialAlertId, setSelectedOfficialAlertId] = useState<string>("");
+  const [selectedAlertVersionId, setSelectedAlertVersionId] = useState<string>("");
+  const [selectedShelterId, setSelectedShelterId] = useState<string>("");
+  const [mapFocusFacilityId, setMapFocusFacilityId] = useState<string | null>(null);
+  const reportsScrollRef = useRef<number>(0);
+
+  // Voice recording state (requested only when user taps record)
   const [recording, setRecording] = useState(false);
   const [recordSec, setRecordSec] = useState(0);
   const [voiceDraft, setVoiceDraft] = useState<{ blob: Blob; mime_type: string; duration_s: number; url: string } | null>(null);
@@ -330,24 +163,81 @@ export function Citizen({ viewport }: { viewport: { lat: number; lon: number; zo
   const recordTimerRef = useRef<number | null>(null);
 
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
+  const [retryingKeys, setRetryingKeys] = useState<Set<string>>(new Set());
+
   const rowsRef = useRef<CitizenDraft[]>([]);
-  const lockRef = useRef(false);
-  const lastSubmitSignatureRef = useRef<{ sig: string; at: number } | null>(null);
+  const inFlightKeysRef = useRef<Set<string>>(new Set());
+  const batchSyncLockRef = useRef(false);
+  const submitTapGuardRef = useRef(false);
+  const lowBwRef = useRef(lowBw);
+  lowBwRef.current = lowBw;
+
+  const navigateView = useCallback(
+    (next: CitizenSubView) => {
+      if (subView === "reports" && next === "detail") {
+        reportsScrollRef.current = window.scrollY;
+      }
+      onSubViewChange?.(next);
+    },
+    [onSubViewChange, subView],
+  );
+
+  useEffect(() => {
+    if (subView === "reports" && reportsScrollRef.current > 0) {
+      window.scrollTo({ top: reportsScrollRef.current, behavior: "auto" });
+    }
+  }, [subView]);
 
   const refreshFromIdb = useCallback(async () => {
-    const items = await loadCitizenDrafts();
-    rowsRef.current = items;
-    setRows(items);
+    try {
+      const items = await loadCitizenDrafts();
+      rowsRef.current = items;
+      setRows(items);
+      setStorageError("");
+    } catch (ex) {
+      setStorageError(
+        isStorageQuotaError(ex)
+          ? "Browser IndexedDB storage is full or unavailable."
+          : ex instanceof Error
+            ? ex.message
+            : "Local IndexedDB unavailable.",
+      );
+    }
   }, []);
 
+  const persistDraftSafe = useCallback(
+    async (draft: CitizenDraft) => {
+      try {
+        await saveCitizenDraft(draft);
+        await refreshFromIdb();
+      } catch (ex) {
+        setStorageError(
+          isStorageQuotaError(ex)
+            ? "Device storage quota exceeded; draft may not survive reload."
+            : ex instanceof Error
+              ? ex.message
+              : "Could not save draft locally.",
+        );
+        // Keep in-memory fallback so user never silently loses report data
+        const nextRows = [draft, ...rowsRef.current.filter((r) => r.idempotency_key !== draft.idempotency_key)];
+        rowsRef.current = nextRows;
+        setRows(nextRows);
+      }
+    },
+    [refreshFromIdb],
+  );
+
   const refreshGeoCache = useCallback(async () => {
-    const cached = await loadGeoCache();
-    if (cached) setGeoCache(cached);
+    try {
+      const cached = await loadGeoCache();
+      if (cached) setGeoCache(cached);
+    } catch {
+      // ignore read failure
+    }
     if (!navigator.onLine) return;
     try {
       const fresh = await api<CitizenGeoCache>("citizen/geo-cache");
-      await saveGeoCache(fresh);
+      await saveGeoCache(fresh).catch(() => {});
       setGeoCache(fresh);
     } catch {
       // Keep last cached geo silently when offline
@@ -365,154 +255,149 @@ export function Citizen({ viewport }: { viewport: { lat: number; lon: number; zo
       if (rec.duration_s != null) fd.append("duration_s", String(rec.duration_s));
       fd.append("file", rec.blob, `sos-voice.${rec.mime_type.includes("ogg") ? "ogg" : "webm"}`);
       await api(`reports/${encodeURIComponent(item.report_id)}/audio`, { formData: fd });
-      await deleteAudioBlob(item.idempotency_key);
-      await saveCitizenDraft({
+      await deleteAudioBlob(item.idempotency_key).catch(() => {});
+      await persistDraftSafe({
         ...item,
         audio_uploaded: true,
         audio_error: null,
       });
-      await refreshFromIdb();
     },
-    [refreshFromIdb],
+    [persistDraftSafe],
   );
 
-  const lowBwRef = useRef(lowBw);
-  lowBwRef.current = lowBw;
+  const sendOrTrackSingle = useCallback(
+    async (targetKey: string, options?: { forceAudio?: boolean }): Promise<{ ok: boolean; error?: string }> => {
+      if (inFlightKeysRef.current.has(targetKey)) {
+        return { ok: false, error: "Request already in progress for this receipt." };
+      }
+      const item = rowsRef.current.find((r) => r.idempotency_key === targetKey);
+      if (!item) return { ok: false, error: "Draft not found." };
+      if (!navigator.onLine) return { ok: false, error: "Device is offline." };
 
-  const syncQueue = useCallback(
-    async (added?: CitizenDraft, options?: { forceAudio?: boolean }) => {
-      if (lockRef.current) return;
-      lockRef.current = true;
-      setBusy(true);
-      setNote("");
+      inFlightKeysRef.current.add(targetKey);
+      setRetryingKeys(new Set(inFlightKeysRef.current));
       try {
-        if (added) {
-          await saveCitizenDraft(added);
-          await refreshFromIdb();
-        }
-        if (!navigator.onLine) {
-          setNote(T[lang].offline);
-          return;
-        }
-        const ordered = [...rowsRef.current].sort((a, b) => Number(!!a.report_id) - Number(!!b.report_id));
-        for (const item of ordered) {
-          if (!item.report_id) {
-            const attemptNum = Number(item.retry_count || 0) + 1;
-            const sending: CitizenDraft = {
-              ...item,
-              local_state: "sending",
-              retry_count: attemptNum,
-              last_attempt_at: new Date().toISOString(),
+        if (!item.report_id) {
+          if (getDeliveryStatus(item) === "rejected") {
+            return { ok: false, error: item.rejected_reason || "Rejected by validation." };
+          }
+          const attemptNum = Number(item.retry_count || 0) + 1;
+          const lockedSnapshot: CitizenDraft = {
+            ...item,
+            local_state: "sending",
+            delivery_state: "unconfirmed",
+            payload_locked: true,
+            retry_count: attemptNum,
+            last_attempt_at: new Date().toISOString(),
+          };
+          await persistDraftSafe(lockedSnapshot);
+
+          try {
+            const res = await api<{ id: string; status: string; received_at: string }>("reports", {
+              body: buildReportApiBody(lockedSnapshot),
+            });
+            const acknowledged: CitizenDraft = {
+              ...lockedSnapshot,
+              local_state: "received",
+              delivery_state: "received",
+              citizen_stage: "received",
+              payload_locked: true,
+              report_id: res.id,
+              received_at: res.received_at,
+              last_checked_at: res.received_at,
+              last_error: null,
+              rejected_reason: null,
+              next_retry_at: null,
             };
-            await saveCitizenDraft(sending);
-            await refreshFromIdb();
-            try {
-              const res = await api<{ id: string; status: string; received_at: string }>("reports", {
-                body: {
-                  idempotency_key: item.idempotency_key,
-                  tracking_secret: item.tracking_secret,
-                  incident_id: item.incident_id || null,
-                  help_type: item.help_type,
-                  message: item.message,
-                  headcount: item.headcount,
-                  danger_reported: item.danger_reported,
-                  contact_pref: item.contact_pref,
-                  location_mode: item.location_mode,
-                  landmark: item.landmark,
-                  latitude: item.latitude,
-                  longitude: item.longitude,
-                  accuracy_m: item.accuracy_m,
-                  observed_at: item.observed_at,
-                  submission_channel: "mobile",
-                  source_language: item.source_language || "en",
-                  additional_needs: item.additional_needs || [],
-                  onset_at: item.onset_at || null,
-                  onset_confidence: item.onset_at ? "reported" : "unknown",
-                  accessibility_support: item.accessibility_support || null,
-                  low_bandwidth: Boolean(item.low_bandwidth),
-                  offline_queued: Boolean(item.offline_queued),
-                  client_queued_at: item.client_queued_at || item.created_at,
-                },
-              });
-              const updated: CitizenDraft = {
-                ...sending,
-                local_state: "received",
-                citizen_stage: "received",
-                report_id: res.id,
-                received_at: res.received_at,
-                last_error: null,
-                next_retry_at: null,
-              };
-              await saveCitizenDraft(updated);
-              await refreshFromIdb();
-              if (updated.has_audio && (!lowBwRef.current || options?.forceAudio)) {
-                try {
-                  await uploadSingleAudio(updated);
-                } catch (audEx) {
-                  await saveCitizenDraft({
-                    ...updated,
-                    audio_error: audEx instanceof Error ? audEx.message : "Voice upload deferred",
-                  });
-                  await refreshFromIdb();
-                }
-              }
-            } catch (sendEx) {
-              const backoffSec = Math.min(300, 5 * Math.pow(2, Math.min(6, attemptNum - 1)));
-              await saveCitizenDraft({
-                ...sending,
-                local_state: "queued",
-                last_error: sendEx instanceof Error ? sendEx.message : "Network unavailable",
-                next_retry_at: new Date(Date.now() + backoffSec * 1000).toISOString(),
-              });
-              await refreshFromIdb();
-              throw sendEx;
-            }
-          } else {
-            if (item.has_audio && !item.audio_uploaded && (!lowBwRef.current || options?.forceAudio)) {
+            await persistDraftSafe(acknowledged);
+            if (acknowledged.has_audio && (!lowBwRef.current || options?.forceAudio)) {
               try {
-                await uploadSingleAudio(item);
+                await uploadSingleAudio(acknowledged);
               } catch (audEx) {
-                await saveCitizenDraft({
-                  ...item,
+                await persistDraftSafe({
+                  ...acknowledged,
                   audio_error: audEx instanceof Error ? audEx.message : "Voice upload deferred",
                 });
               }
             }
-            const trk = await api<{
-              id: string;
-              status: CitizenDraft["local_state"];
-              citizen_stage?: string | null;
-              mission_status: string | null;
-              assignment_status: string | null;
-            }>("track", { body: { tracking_secret: item.tracking_secret } });
-            await saveCitizenDraft({
-              ...item,
-              local_state: trk.status,
-              citizen_stage: trk.citizen_stage || trk.status,
-              mission_status: trk.mission_status,
-              assignment_status: trk.assignment_status,
+            return { ok: true };
+          } catch (sendEx) {
+            if (sendEx instanceof ApiError && isPermanentValidationStatus(sendEx.status)) {
+              const rejected: CitizenDraft = {
+                ...lockedSnapshot,
+                local_state: "queued",
+                delivery_state: "rejected",
+                payload_locked: false,
+                rejected_reason: sendEx.message,
+                last_error: sendEx.message,
+                next_retry_at: null,
+              };
+              await persistDraftSafe(rejected);
+              return { ok: false, error: sendEx.message };
+            }
+            const backoffSec = Math.min(300, 5 * Math.pow(2, Math.min(6, attemptNum - 1)));
+            const errMsg = sendEx instanceof Error ? sendEx.message : "Connection lost during send";
+            await persistDraftSafe({
+              ...lockedSnapshot,
+              local_state: "queued",
+              delivery_state: "unconfirmed",
+              payload_locked: true,
+              last_error: errMsg,
+              next_retry_at: new Date(Date.now() + backoffSec * 1000).toISOString(),
             });
-            await refreshFromIdb();
+            return { ok: false, error: errMsg };
+          }
+        } else {
+          if (item.has_audio && !item.audio_uploaded && (!lowBwRef.current || options?.forceAudio)) {
+            await uploadSingleAudio(item).catch(() => {});
+          }
+          try {
+            const trk = await api<TrackReportResponse>("track", {
+              body: { tracking_secret: item.tracking_secret },
+            });
+            await persistDraftSafe(mergeTrackResponse(item, trk, new Date().toISOString()));
+            return { ok: true };
+          } catch (trkEx) {
+            const errMsg = trkEx instanceof Error ? trkEx.message : "Status refresh unavailable";
+            return { ok: false, error: errMsg };
           }
         }
-      } catch (e) {
-        setNote(e instanceof Error ? e.message : "Network unavailable. Pending reports remain saved on this device.");
-        for (const item of rowsRef.current) {
-          if (item.local_state === "sending") {
-            await saveCitizenDraft({ ...item, local_state: "queued" });
-          }
-        }
-        await refreshFromIdb();
       } finally {
-        lockRef.current = false;
-        setBusy(false);
+        inFlightKeysRef.current.delete(targetKey);
+        setRetryingKeys(new Set(inFlightKeysRef.current));
       }
     },
-    [lang, refreshFromIdb, uploadSingleAudio],
+    [persistDraftSafe, uploadSingleAudio],
   );
 
-  const syncQueueRef = useRef(syncQueue);
-  syncQueueRef.current = syncQueue;
+  const syncEligibleQueue = useCallback(async () => {
+    if (batchSyncLockRef.current) return;
+    if (!navigator.onLine) {
+      setNote(t.offlineBanner);
+      return;
+    }
+    batchSyncLockRef.current = true;
+    setBusy(true);
+    try {
+      // Unsent/unconfirmed first; skip rejected permanent errors so valid items are never starved
+      const ordered = sortReportsPendingFirst(rowsRef.current).filter(
+        (d) => getDeliveryStatus(d) !== "rejected",
+      );
+      for (const item of ordered) {
+        if (!navigator.onLine) break;
+        await sendOrTrackSingle(item.idempotency_key);
+      }
+    } finally {
+      batchSyncLockRef.current = false;
+      setBusy(false);
+    }
+  }, [sendOrTrackSingle, t.offlineBanner]);
+
+  const syncQueueRef = useRef(syncEligibleQueue);
+  syncQueueRef.current = syncEligibleQueue;
+
+  const activeCitizenSecret =
+    rows.find((r) => Boolean(r.report_id) && r.local_state !== "resolved")?.tracking_secret || "";
 
   useEffect(() => {
     const qCount = quarantineOldDrillQueue();
@@ -527,7 +412,10 @@ export function Citizen({ viewport }: { viewport: { lat: number; lon: number; zo
       void refreshGeoCache();
       void syncQueueRef.current();
     };
-    const onOffline = () => setOnline(false);
+    const onOffline = () => {
+      setOnline(false);
+      setWsConnected(false);
+    };
     const onBip = (e: Event) => {
       e.preventDefault();
       setInstallPrompt(e as BeforeInstallPromptEvent);
@@ -536,8 +424,10 @@ export function Citizen({ viewport }: { viewport: { lat: number; lon: number; zo
       if (e.data?.type === "SYNC_SOS_QUEUE") void syncQueueRef.current();
     };
 
-    const timer = setInterval(() => {
-      if (navigator.onLine && rowsRef.current.length > 0) void syncQueueRef.current();
+    const timer = window.setInterval(() => {
+      if (navigator.onLine && document.visibilityState === "visible" && rowsRef.current.length > 0) {
+        void syncQueueRef.current();
+      }
     }, 15000);
 
     window.addEventListener("online", onOnline);
@@ -545,50 +435,61 @@ export function Citizen({ viewport }: { viewport: { lat: number; lon: number; zo
     window.addEventListener("beforeinstallprompt", onBip);
     navigator.serviceWorker?.addEventListener("message", onSwMsg);
 
-    let ws: WebSocket | null = null;
-    const latestWithId = rowsRef.current.find((r) => r.report_id && r.local_state !== "resolved");
-    if (latestWithId?.tracking_secret && navigator.onLine) {
-      const proto = location.protocol === "https:" ? "wss://" : "ws://";
-      ws = new WebSocket(`${proto}${location.host}/api/ws/citizen`);
-      ws.onopen = () => {
-        ws?.send(JSON.stringify({ tracking_secret: latestWithId.tracking_secret }));
-      };
-      ws.onmessage = () => {
-        void syncQueueRef.current();
-      };
-    }
-
     return () => {
-      clearInterval(timer);
+      window.clearInterval(timer);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("beforeinstallprompt", onBip);
       navigator.serviceWorker?.removeEventListener("message", onSwMsg);
-      ws?.close();
     };
   }, [refreshFromIdb, refreshGeoCache]);
 
-  function requestGps() {
-    setLocError("");
-    if (!navigator.geolocation) {
-      setLocError("Geolocation is unavailable in this browser. Choose map pin, landmark, or unknown.");
+  // Single private citizen receipt WebSocket when tracking an unresolved server receipt
+  useEffect(() => {
+    if (!online || !activeCitizenSecret) {
+      setWsConnected(false);
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCoords({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lon: Number(pos.coords.longitude.toFixed(6)),
-          accuracy_m: Math.round(pos.coords.accuracy),
-          observed_at: new Date(pos.timestamp).toISOString(),
-        });
-      },
-      (err) => {
-        setLocError(`Location unavailable (${err.message}). Submit with landmark or location unknown.`);
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
-    );
-  }
+    let stopped = false;
+    let ws: WebSocket | null = null;
+    let retryTimer: number | null = null;
+    let attempt = 0;
+
+    const connect = () => {
+      if (stopped || !navigator.onLine) return;
+      const proto = location.protocol === "https:" ? "wss://" : "ws://";
+      ws = new WebSocket(`${proto}${location.host}/api/ws/citizen`);
+      ws.onopen = () => {
+        if (stopped) {
+          ws?.close();
+          return;
+        }
+        attempt = 0;
+        setWsConnected(true);
+        ws?.send(JSON.stringify({ tracking_secret: activeCitizenSecret }));
+      };
+      ws.onmessage = () => {
+        if (!stopped) void syncQueueRef.current();
+      };
+      ws.onclose = () => {
+        setWsConnected(false);
+        if (stopped || !navigator.onLine) return;
+        const delay = Math.min(30000, 2000 * 2 ** Math.min(attempt++, 4));
+        retryTimer = window.setTimeout(connect, delay);
+      };
+    };
+
+    connect();
+    return () => {
+      stopped = true;
+      setWsConnected(false);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      if (ws) {
+        ws.onclose = null;
+        ws.close();
+      }
+    };
+  }, [online, activeCitizenSecret]);
 
   async function toggleVoiceRecording() {
     setVoiceErr("");
@@ -599,7 +500,7 @@ export function Citizen({ viewport }: { viewport: { lat: number; lon: number; zo
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setVoiceErr(t.voiceUnavailable);
+      setVoiceErr("Microphone unavailable in this browser. Text emergency report works without audio.");
       return;
     }
     try {
@@ -641,534 +542,927 @@ export function Citizen({ viewport }: { viewport: { lat: number; lon: number; zo
         }
       }, 500);
     } catch {
-      setVoiceErr(t.voiceUnavailable);
+      setVoiceErr("Microphone permission denied or unavailable. Text report continues without audio.");
     }
   }
 
-  const canSubmit =
-    Boolean(message.trim()) &&
-    (locMode === "unknown" ||
-      (locMode === "landmark" && Boolean(landmark.trim())) ||
-      ((locMode === "gps" || locMode === "pin") && coords !== null));
+  async function handleSubmitReport(e: React.FormEvent) {
+    e.preventDefault();
+    if (submitTapGuardRef.current || busy) return;
+    const validation = validateCitizenForm(form);
+    if (!validation.valid) {
+      setSubmitErrors(validation.errors);
+      return;
+    }
 
-  const pendingCount = rows.filter((r) => !r.report_id).length;
-  const effectiveViewport = geoCache?.viewport || viewport;
-  const cachedPlaces = [
-    ...(geoCache?.communities || []).map((c) => ({
-      key: `com_${c.community_id}`,
-      label: `${c.name} (Community)`,
-      lat: c.centroid_lat,
-      lon: c.centroid_lon,
-      incId: c.incident_id,
-    })),
-    ...(geoCache?.sites || []).map((s) => ({
-      key: `site_${s.id}`,
-      label: `${s.name} (${s.site_type})`,
-      lat: s.latitude,
-      lon: s.longitude,
-      incId: s.incident_id,
-    })),
-  ];
+    submitTapGuardRef.current = true;
+    setBusy(true);
+    setSubmitErrors([]);
+    setNote("");
+    try {
+      let draft: CitizenDraft;
+      if (editingDraftKey) {
+        const existing = rowsRef.current.find((r) => r.idempotency_key === editingDraftKey);
+        const fresh = createDraftFromForm(form, {
+          lang,
+          lowBandwidth: lowBw,
+          online,
+          hasAudio: Boolean(voiceDraft),
+          audioDurationS: voiceDraft?.duration_s ?? null,
+          audioSizeBytes: voiceDraft?.blob.size ?? null,
+        });
+        draft = existing && !existing.payload_locked
+          ? {
+              ...fresh,
+              idempotency_key: existing.idempotency_key,
+              tracking_secret: existing.tracking_secret,
+              local_ref: existing.local_ref,
+              created_at: existing.created_at,
+            }
+          : fresh;
+      } else {
+        draft = createDraftFromForm(form, {
+          lang,
+          lowBandwidth: lowBw,
+          online,
+          hasAudio: Boolean(voiceDraft),
+          audioDurationS: voiceDraft?.duration_s ?? null,
+          audioSizeBytes: voiceDraft?.blob.size ?? null,
+        });
+      }
+
+      if (voiceDraft) {
+        await saveAudioBlob({
+          idempotency_key: draft.idempotency_key,
+          blob: voiceDraft.blob,
+          mime_type: voiceDraft.mime_type,
+          duration_s: voiceDraft.duration_s,
+          size_bytes: voiceDraft.blob.size,
+          created_at: new Date().toISOString(),
+        }).catch(() => {});
+        URL.revokeObjectURL(voiceDraft.url);
+        setVoiceDraft(null);
+      }
+
+      await persistDraftSafe(draft);
+
+      let deliveryRes: { ok: boolean; error?: string } = { ok: false };
+      if (online) {
+        deliveryRes = await sendOrTrackSingle(draft.idempotency_key);
+      }
+
+      // Reset form only after safe local save + send attempt (or keep editable if permanent validation error? We preserve in queue!)
+      setForm(INITIAL_CITIZEN_FORM);
+      setEditingDraftKey(null);
+      setSelectedDetailKey(draft.idempotency_key);
+
+      if (deliveryRes.ok) {
+        setRecentAckId(draft.idempotency_key);
+        navigateView("detail");
+      } else if (!online) {
+        setNote("Saved locally on this device for retry once online.");
+        navigateView("queue");
+      } else {
+        setNote(deliveryRes.error || "Saved for retry in Offline queue.");
+        navigateView("queue");
+      }
+    } finally {
+      submitTapGuardRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  const orderedRows = useMemo(() => sortReportsPendingFirst(rows), [rows]);
+  const pendingRows = useMemo(() => orderedRows.filter((r) => !r.report_id), [orderedRows]);
+  const resumeReport = pendingRows[0] || orderedRows.find((r) => r.local_state !== "resolved") || null;
+
+  const cachedLandmarks: LocalLandmarkOption[] = useMemo(
+    () => [
+      ...(geoCache?.sites || []).map((s) => ({
+        id: s.id,
+        label: s.name,
+        lat: s.latitude,
+        lon: s.longitude,
+        kind: s.site_type,
+      })),
+      ...(geoCache?.communities || []).map((c) => ({
+        id: c.community_id,
+        label: c.name,
+        lat: c.centroid_lat,
+        lon: c.centroid_lon,
+        kind: "Settlement",
+      })),
+    ],
+    [geoCache],
+  );
+
+  const selectedDetailDraft = rows.find((r) => r.idempotency_key === selectedDetailKey) || rows[0] || null;
+  const lastConfirmedReportAt = rows.find((r) => Boolean(r.received_at))?.received_at || geoCache?.cached_at || null;
+  const validationState = useMemo(() => validateCitizenForm(form), [form]);
 
   return (
     <div className="space-y-4">
-      <div className="panel space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
-                online ? "bg-emerald-100 text-emerald-900" : "bg-amber-100 text-amber-950"
-              }`}
-            >
-              {online ? <Wifi size={14} /> : <WifiOff size={14} />}
-              {online ? t.online : t.offline}
-            </span>
-            {pendingCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-rose-100 text-rose-900">
-                <Clock size={13} />
-                {pendingCount} {t.pendingBadge}
-              </span>
-            )}
-            <label className="inline-flex items-center gap-1.5 text-xs bg-slate-100 px-2.5 py-1 rounded-full cursor-pointer">
-              <input type="checkbox" checked={lowBw} onChange={(e) => setLowBw(e.target.checked)} />
-              <Zap size={13} />
-              {t.lowBw}
-            </label>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {installPrompt && (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <LanguagePicker
+          value={lang}
+          onChange={setLang}
+          options={[
+            ["en", "English"],
+            ["mr", "मराठी"],
+            ["hi", "हिन्दी"],
+          ]}
+        />
+        <nav className="flex flex-wrap gap-1.5" aria-label="Citizen sections">
+          {(
+            [
+              ["home", t.tabs.home, Home],
+              ["map", t.tabs.map, MapIcon],
+              ["alerts", "Alerts", Bell],
+              ["shelters", "Shelters", Building2],
+              ["reports", `${t.tabs.reports} (${rows.length})`, FileText],
+              ["more", t.tabs.more, MoreHorizontal],
+            ] as const
+          ).map(([id, label, Icon]) => {
+            const active =
+              subView === id ||
+              (id === "alerts" && subView === "alert_detail") ||
+              (id === "shelters" && subView === "shelter_detail") ||
+              (id === "reports" && (subView === "detail" || subView === "queue")) ||
+              (id === "home" && (subView === "report" || subView === "location"));
+            return (
               <button
+                key={id}
                 type="button"
-                className="primary inline-flex items-center gap-1.5 text-xs"
-                onClick={() => {
-                  void installPrompt.prompt();
-                  void installPrompt.userChoice.then(() => setInstallPrompt(null));
-                }}
+                aria-current={active ? "page" : undefined}
+                onClick={() => navigateView(id)}
+                className={`min-h-[48px] px-3 text-sm inline-flex items-center gap-1.5 ${active ? "primary" : ""}`}
               >
-                <Download size={14} />
-                {t.installApp}
+                <Icon size={16} aria-hidden="true" />
+                <span>{label}</span>
               </button>
-            )}
-            <div className="flex gap-1.5" role="group" aria-label="Language selection">
-              {(
-                [
-                  ["en", "English"],
-                  ["mr", "मराठी"],
-                  ["hi", "हिन्दी"],
-                ] as const
-              ).map(([code, label]) => (
+            );
+          })}
+        </nav>
+      </div>
+
+      <StatusStrip
+        exerciseActive={walkthroughActive}
+        exerciseLabel="Exercise Mode · Drill Practice"
+        lastConfirmedAt={lastConfirmedReportAt}
+        connectionState={!online ? "offline" : activeCitizenSecret ? (wsConnected ? "connected" : "reconnecting") : "connected"}
+        staleWarning={!online && Boolean(lastConfirmedReportAt)}
+        toast={note || undefined}
+        onDismissToast={() => setNote("")}
+      />
+
+      {storageError && (
+        <ErrorState message={`Local storage notice: ${storageError}`} onDismiss={() => setStorageError("")} />
+      )}
+
+      {quarantinedCount > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+          {quarantinedCount} legacy exercise draft(s) were isolated under <code>drishti.quarantine.drafts.v1</code> and will not be replayed.
+        </div>
+      )}
+
+      {subView === "home" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Primary One-Handed Action Column */}
+          <div className="lg:col-span-7 space-y-4">
+            <section className="panel border-2 border-[#006B60] space-y-4">
+              <div className="space-y-1">
+                <p className="eyebrow m-0">{walkthroughActive ? "Exercise practice" : "Citizen emergency intake"}</p>
+                <h1 className="text-2xl m-0">{t.homeTitle}</h1>
+                <p className="text-sm text-slate-700 m-0">
+                  {t.noAutoDispatch}
+                </p>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
                 <button
-                  key={code}
                   type="button"
-                  className={lang === code ? "primary text-xs" : "text-xs"}
-                  onClick={() => setLang(code)}
+                  className="primary min-h-[56px] w-full text-base justify-between inline-flex items-center px-4"
+                  onClick={() => {
+                    setForm((prev) => ({ ...prev, whoNeedsHelp: "self" }));
+                    navigateView("report");
+                  }}
                 >
-                  {label}
+                  <span>{walkthroughActive ? t.drillHeroCta : t.liveHeroCta}</span>
+                  <ArrowRight size={18} aria-hidden="true" />
                 </button>
-              ))}
+                <button
+                  type="button"
+                  className="min-h-[56px] w-full text-base justify-between inline-flex items-center px-4"
+                  onClick={() => {
+                    setForm((prev) => ({ ...prev, whoNeedsHelp: "other" }));
+                    navigateView("report");
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Users size={17} aria-hidden="true" />
+                    <span>{t.forSomeoneElseCta}</span>
+                  </span>
+                  <ArrowRight size={18} aria-hidden="true" />
+                </button>
+              </div>
+            </section>
+
+            {resumeReport && (
+              <section className="panel space-y-3" aria-label="Resume existing report">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base m-0">{t.resumeTitle}</h2>
+                  <span className="text-xs font-mono bg-slate-100 px-2 py-0.5 rounded">
+                    {shortLocalRef(resumeReport)}
+                  </span>
+                </div>
+                <div className="text-sm text-slate-700">
+                  Delivery: <strong>{deliveryStatusLabel(getDeliveryStatus(resumeReport))}</strong> · Task:{" "}
+                  <strong>{rescueStatusSummary(resumeReport).label}</strong> · Saved {formatIST(resumeReport.created_at)}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="text-sm"
+                    onClick={() => {
+                      setSelectedDetailKey(resumeReport.idempotency_key);
+                      navigateView("detail");
+                    }}
+                  >
+                    Open status &amp; timeline
+                  </button>
+                  <button
+                    type="button"
+                    className="primary text-sm"
+                    onClick={() => {
+                      setForm(INITIAL_CITIZEN_FORM);
+                      setEditingDraftKey(null);
+                      navigateView("report");
+                    }}
+                  >
+                    {t.newReportCta}
+                  </button>
+                </div>
+              </section>
+            )}
+          </div>
+
+          {/* Area Summaries & Real-Data Status Column */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
+              <div className="panel space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base m-0">Area alerts</h2>
+                  <button type="button" className="text-xs min-h-[36px] px-2.5" onClick={() => navigateView("alerts")}>
+                    Open alerts
+                  </button>
+                </div>
+                {geoCache?.incidents?.length ? (
+                  <ul className="text-sm text-[#122F40] space-y-1 list-disc pl-4 m-0">
+                    {geoCache.incidents.slice(0, 3).map((inc) => (
+                      <li key={inc.id}>
+                        <strong>{inc.area_name}</strong>: {inc.title} ({inc.severity})
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-amber-950 m-0">
+                    Alert feed unavailable (never treat missing alerts as an all-clear).
+                  </p>
+                )}
+              </div>
+
+              <div className="panel space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base m-0">Shelters &amp; sites</h2>
+                  <button type="button" className="text-xs min-h-[36px] px-2.5" onClick={() => navigateView("shelters")}>
+                    Open directory
+                  </button>
+                </div>
+                {geoCache?.sites?.length ? (
+                  <div className="text-sm text-[#122F40]">
+                    {geoCache.sites.length} site(s) cached: {geoCache.sites.slice(0, 3).map((s) => s.name).join(", ")}
+                    <div className="text-xs text-slate-600 mt-1">Cached {formatIST(geoCache.cached_at)}</div>
+                  </div>
+                ) : (
+                  <p className="text-sm text-slate-700 m-0">No verified shelter list synced yet.</p>
+                )}
+              </div>
+
+              <div className="panel space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base m-0">Road hazards</h2>
+                  <button type="button" className="text-xs min-h-[36px] px-2.5" onClick={() => navigateView("hazards")}>
+                    Report hazard
+                  </button>
+                </div>
+                <p className="text-sm text-slate-700 m-0">
+                  Public road-hazard summaries require staff field verification and are unavailable on public intake.
+                </p>
+              </div>
+
+              <div className="panel space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base m-0">Pending uploads</h2>
+                  <span className="chip">{pendingRows.length} waiting</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="text-sm" onClick={() => navigateView("queue")}>
+                    Open offline queue
+                  </button>
+                  <button type="button" className="text-sm" onClick={() => navigateView("reports")}>
+                    My reports ({rows.length})
+                  </button>
+                </div>
+              </div>
+
+              {geoCache?.weather && (
+                <div className="panel space-y-1">
+                  <div className="flex items-center gap-1.5 text-sm font-semibold text-[#122F40]">
+                    <Cloud size={16} aria-hidden="true" />
+                    <span>Local weather ({geoCache.weather.place})</span>
+                  </div>
+                  <p className="text-sm m-0">
+                    {geoCache.weather.summary}: {geoCache.weather.value} {geoCache.weather.unit} · {geoCache.weather.source} ({formatIST(geoCache.weather.observed_at)})
+                  </p>
+                </div>
+              )}
             </div>
           </div>
         </div>
-        {lowBw && <div className="text-xs text-slate-600">{t.lowBwHint}</div>}
-        {quarantinedCount > 0 && (
-          <div className="chip">Quarantined {quarantinedCount} legacy exercise draft(s) — never replayed</div>
-        )}
-      </div>
+      )}
 
-      <div className="grid md:grid-cols-2 gap-5">
-        <form
-          className="panel space-y-3"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!canSubmit) return;
-            const sig = `${helpType}|${locMode}|${landmark.trim()}|${message.trim()}`;
-            const prev = lastSubmitSignatureRef.current;
-            if (prev && prev.sig === sig && Date.now() - prev.at < 8000) {
-              setNote("Duplicate tap ignored — this SOS is already saved in your queue.");
-              return;
+      {subView === "map" && (
+        <CitizenAreaMap
+          geoCache={geoCache}
+          viewport={viewport}
+          online={online}
+          lowBandwidth={lowBw}
+          walkthroughActive={walkthroughActive}
+          initialFocusId={mapFocusFacilityId}
+          onOpenAlerts={() => navigateView("alerts")}
+          onOpenShelters={() => navigateView("shelters")}
+          onReportIssue={(prefill) => {
+            if (prefill?.landmark || (prefill?.lat != null && prefill?.lon != null)) {
+              setForm((prev) => ({
+                ...prev,
+                helpType: "road_hazard",
+                landmark: prefill.landmark || prev.landmark,
+                locationMode: prefill.lat != null && prefill.lon != null ? "pin" : "landmark",
+                coords:
+                  prefill.lat != null && prefill.lon != null
+                    ? {
+                        lat: prefill.lat,
+                        lon: prefill.lon,
+                        accuracy_m: null,
+                        observed_at: new Date().toISOString(),
+                      }
+                    : prev.coords,
+              }));
             }
-            lastSubmitSignatureRef.current = { sig, at: Date.now() };
-
-            const now = new Date();
-            const exp = new Date(now.getTime() + 30 * 86400 * 1000);
-            const idem = randomHex32();
-            const hasAudio = Boolean(voiceDraft);
-            if (voiceDraft) {
-              await saveAudioBlob({
-                idempotency_key: idem,
-                blob: voiceDraft.blob,
-                mime_type: voiceDraft.mime_type,
-                duration_s: voiceDraft.duration_s,
-                size_bytes: voiceDraft.blob.size,
-                created_at: now.toISOString(),
-              });
-            }
-            const draft: CitizenDraft = {
-              idempotency_key: idem,
-              tracking_secret: randomHex32(),
-              incident_id: selectedIncidentId || null,
-              help_type: helpType,
-              message: message.trim(),
-              headcount: headcount.trim() === "" ? null : Math.max(0, Number(headcount)),
-              danger_reported: danger,
-              contact_pref: contactPref.trim() || null,
-              location_mode: locMode,
-              landmark: locMode === "landmark" || locMode === "pin" ? landmark.trim() || null : null,
-              latitude: locMode === "gps" || locMode === "pin" ? coords?.lat ?? null : null,
-              longitude: locMode === "gps" || locMode === "pin" ? coords?.lon ?? null : null,
-              accuracy_m: locMode === "gps" ? coords?.accuracy_m ?? null : null,
-              observed_at: locMode === "gps" || locMode === "pin" ? coords?.observed_at ?? now.toISOString() : null,
-              source_language: lang,
-              additional_needs: extraNeeds,
-              onset_at: onsetAt ? new Date(onsetAt).toISOString() : null,
-              onset_confidence: onsetAt ? "reported" : "unknown",
-              accessibility_support: accessSupport.trim() || null,
-              low_bandwidth: lowBw,
-              offline_queued: !navigator.onLine,
-              client_queued_at: now.toISOString(),
-              retry_count: 0,
-              has_audio: hasAudio,
-              audio_uploaded: false,
-              audio_duration_s: voiceDraft?.duration_s ?? null,
-              audio_size_bytes: voiceDraft?.blob.size ?? null,
-              local_state: "queued",
-              created_at: now.toISOString(),
-              expires_at: exp.toISOString(),
-            };
-
-            if ("serviceWorker" in navigator) {
-              navigator.serviceWorker.ready
-                .then((reg) => {
-                  const syncReg = reg as ServiceWorkerRegistration & {
-                    sync?: { register: (tag: string) => Promise<void> };
-                  };
-                  return syncReg.sync?.register("drishti-sos-sync");
-                })
-                .catch(() => {});
-            }
-
-            setMessage("");
-            setHeadcount("");
-            setDanger(false);
-            setContactPref("");
-            setExtraNeeds([]);
-            setAccessSupport("");
-            setOnsetAt("");
-            if (voiceDraft?.url) URL.revokeObjectURL(voiceDraft.url);
-            setVoiceDraft(null);
-            await syncQueue(draft);
+            navigateView("report");
           }}
-        >
-          <div className="row">
-            <h2>{t.title}</h2>
-            <span className="chip">Pilot · Non-dispatch</span>
-          </div>
-          <p className="text-xs text-slate-600">{t.subtitle}</p>
+        />
+      )}
 
-          {(geoCache?.incidents || []).length > 0 && (
+      {subView === "alerts" && (
+        <CitizenAlertsList
+          feed={geoCache?.alerts_feed}
+          online={online}
+          filter={alertFilter}
+          onFilterChange={setAlertFilter}
+          onOpenDetail={(officialId, alertId) => {
+            setSelectedOfficialAlertId(officialId);
+            setSelectedAlertVersionId(alertId || "");
+            navigateView("alert_detail");
+          }}
+          onRefresh={refreshGeoCache}
+        />
+      )}
+
+      {subView === "alert_detail" && (
+        <CitizenAlertDetail
+          feed={geoCache?.alerts_feed}
+          online={online}
+          officialId={selectedOfficialAlertId}
+          selectedAlertId={selectedAlertVersionId}
+          viewport={geoCache?.viewport || viewport}
+          onSelectVersion={(alertId) => setSelectedAlertVersionId(alertId)}
+          onBack={() => navigateView("alerts")}
+        />
+      )}
+
+      {subView === "shelters" && (
+        <CitizenSheltersDirectory
+          geoCache={geoCache}
+          viewport={viewport}
+          online={online}
+          lowBandwidth={lowBw}
+          onOpenDetail={(siteId) => {
+            setSelectedShelterId(siteId);
+            navigateView("shelter_detail");
+          }}
+          onOpenReport={(lm) => {
+            if (lm) {
+              setForm((prev) => ({ ...prev, landmark: lm, locationMode: "landmark" }));
+            }
+            navigateView("report");
+          }}
+        />
+      )}
+
+      {subView === "shelter_detail" && (
+        <CitizenShelterDetail
+          geoCache={geoCache}
+          facilityId={selectedShelterId}
+          online={online}
+          lowBandwidth={lowBw}
+          onBack={() => navigateView("shelters")}
+          onViewOnAreaMap={(id) => {
+            setMapFocusFacilityId(id);
+            navigateView("map");
+          }}
+          onReportProblem={(lm, lat, lon) => {
+            setForm((prev) => ({
+              ...prev,
+              helpType: "road_hazard",
+              landmark: lm,
+              locationMode: lat != null && lon != null ? "pin" : "landmark",
+              coords:
+                lat != null && lon != null
+                  ? { lat, lon, accuracy_m: null, observed_at: new Date().toISOString() }
+                  : null,
+            }));
+            navigateView("report");
+          }}
+        />
+      )}
+
+      {subView === "report" && (
+        <form className="panel max-w-2xl mx-auto space-y-4" onSubmit={handleSubmitReport} noValidate>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+            <div>
+              <p className="eyebrow m-0">{walkthroughActive ? "Drill practice report" : "Emergency request"}</p>
+              <h1 className="text-xl m-0">{t.reportTitle}</h1>
+            </div>
+            <button type="button" className="text-sm" onClick={() => navigateView("home")}>
+              Back
+            </button>
+          </div>
+
+          {recentAckId && (
+            <div className="rounded-xl border border-teal-300 bg-[#E6F2F0] p-3 text-sm text-[#122F40]">
+              Prior report saved/acknowledged cleanly. Submitting below creates a separate independent request.
+            </div>
+          )}
+
+          {geoCache && geoCache.incidents.length > 0 && (
             <label>
-              {t.incidentOpt}
-              <select value={selectedIncidentId} onChange={(e) => setSelectedIncidentId(e.target.value)}>
-                <option value="">{t.incidentAuto}</option>
-                {(geoCache?.incidents || []).map((inc) => (
+              <span>Active incident area (optional)</span>
+              <select
+                value={form.incidentId}
+                onChange={(e) => setForm((f) => ({ ...f, incidentId: e.target.value }))}
+              >
+                <option value="">General Command Intake (auto-assign)</option>
+                {geoCache.incidents.map((inc) => (
                   <option key={inc.id} value={inc.id}>
-                    {inc.title} ({inc.area_name} · {inc.severity})
+                    {inc.area_name}: {inc.title} ({inc.severity})
                   </option>
                 ))}
               </select>
             </label>
           )}
 
-          <label>
-            {t.helpType}
-            <select value={helpType} onChange={(e) => setHelpType(e.target.value as CitizenDraft["help_type"])}>
-              <option value="evacuation">{t.evacuation}</option>
-              <option value="medical">{t.medical}</option>
-              <option value="supplies">{t.supplies}</option>
-              <option value="road_hazard">{t.road_hazard}</option>
-              <option value="other">{t.other}</option>
-            </select>
-          </label>
+          <fieldset className="space-y-2 border-0 p-0 m-0">
+            <legend className="text-base font-medium text-[#122F40]">{t.whoNeedsHelp}</legend>
+            <div className="grid sm:grid-cols-3 gap-2">
+              {(
+                [
+                  ["self", t.whoSelf],
+                  ["other", t.whoOther],
+                  ["unknown", t.whoUnknown],
+                ] as const
+              ).map(([code, label]) => (
+                <button
+                  key={code}
+                  type="button"
+                  aria-pressed={form.whoNeedsHelp === code}
+                  onClick={() => setForm((f) => ({ ...f, whoNeedsHelp: code }))}
+                  className={`min-h-[48px] text-sm px-3 text-left ${form.whoNeedsHelp === code ? "primary" : ""}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
 
           <label>
-            <span className="flex items-center gap-2">
-              <MapPin size={16} />
-              {t.locMode}
-            </span>
+            <span>{t.helpType}</span>
             <select
-              value={locMode}
-              onChange={(e) => {
-                setLocMode(e.target.value as CitizenDraft["location_mode"]);
-                setLocError("");
-                setCoords(null);
-              }}
+              value={form.helpType}
+              onChange={(e) => setForm((f) => ({ ...f, helpType: e.target.value as CitizenDraft["help_type"] }))}
             >
-              <option value="landmark">{t.landmark}</option>
-              <option value="gps">{t.gps}</option>
-              <option value="pin">{t.pin}</option>
-              <option value="unknown">{t.unknown}</option>
+              {(["evacuation", "medical", "supplies", "road_hazard", "other"] as const).map((k) => (
+                <option key={k} value={k}>
+                  {t.helpLabels[k]}
+                </option>
+              ))}
             </select>
           </label>
 
-          {locMode === "gps" && (
-            <div className="space-y-2">
-              <button type="button" onClick={requestGps} className="inline-flex items-center gap-2">
-                <Navigation size={15} />
-                {t.getGps}
+          {/* Location summary first (Landmark input + Open Location Picker + Unknown) */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-[#122F40]">{t.locationLabel}</span>
+              <button
+                type="button"
+                className="text-sm inline-flex items-center gap-1.5"
+                onClick={() => navigateView("location")}
+              >
+                <MapPin size={15} aria-hidden="true" />
+                <span>{t.openPicker}</span>
               </button>
-              {coords && (
-                <div className="notice">
-                  GPS fix: {coords.lat}, {coords.lon} (±{coords.accuracy_m ?? "?"} m at {formatIST(coords.observed_at)})
-                </div>
-              )}
-              {locError && (
-                <p role="alert" className="text-amber-800 text-xs">
-                  {locError}
-                </p>
-              )}
             </div>
-          )}
 
-          {locMode === "pin" && (
-            <div className="space-y-2">
-              {online && !lowBw ? (
-                <MapLibreView
-                  viewport={effectiveViewport}
-                  pin={coords ? { lat: coords.lat, lon: coords.lon } : null}
-                  onPickPin={(lat, lon) => setCoords({ lat, lon, accuracy_m: null, observed_at: new Date().toISOString() })}
-                  heightClass="h-56"
-                />
-              ) : (
-                <OfflinePinGrid
-                  viewport={effectiveViewport}
-                  geoCache={geoCache}
-                  pin={coords ? { lat: coords.lat, lon: coords.lon } : null}
-                  onPick={(lat, lon) => setCoords({ lat, lon, accuracy_m: null, observed_at: new Date().toISOString() })}
-                />
-              )}
-              <div className="notice">
-                {coords
-                  ? `Pinned: ${coords.lat}, ${coords.lon} (${formatIST(coords.observed_at)})`
-                  : "Tap the map to place a pin. Missing pins are never guessed."}
-              </div>
-            </div>
-          )}
-
-          {(locMode === "landmark" || locMode === "pin") && (
-            <div className="space-y-2">
-              <label>
-                {t.landmarkLabel}
+            {form.locationMode !== "unknown" && (
+              <label className="text-sm">
+                <span>Landmark or area description {form.locationMode === "landmark" ? "(required unless unknown/pin)" : "(optional note)"}</span>
                 <input
-                  required={locMode === "landmark"}
                   maxLength={200}
-                  placeholder={t.landmarkPh}
-                  value={landmark}
-                  onChange={(e) => setLandmark(e.target.value)}
+                  placeholder="Road, ward, school, temple, or shop name"
+                  value={form.landmark}
+                  onChange={(e) => setForm((f) => ({ ...f, landmark: e.target.value }))}
                 />
               </label>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-700">
-                    {t.cachedGeo} {geoCache?.cached_at ? `(${formatIST(geoCache.cached_at)})` : ""}
-                  </span>
-                  <button type="button" onClick={() => void refreshGeoCache()} className="text-xs px-2 py-0.5">
-                    {t.syncGeo}
-                  </button>
-                </div>
-                {cachedPlaces.length === 0 ? (
-                  <div className="text-slate-500">{t.noGeoCache}</div>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {cachedPlaces.slice(0, 8).map((p) => (
-                      <button
-                        key={p.key}
-                        type="button"
-                        className="text-xs px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100"
-                        onClick={() => {
-                          setLandmark(p.label);
-                          if (p.incId && !selectedIncidentId) setSelectedIncidentId(p.incId);
-                          if (locMode === "pin") {
-                            setCoords({ lat: p.lat, lon: p.lon, accuracy_m: null, observed_at: new Date().toISOString() });
-                          }
-                        }}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+            )}
 
-          {(locMode === "gps" || locMode === "pin") && coords && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{t.consent}</div>
-          )}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="chip">
+                Selected mode: {form.locationMode}
+                {form.coords ? ` (${form.coords.lat}, ${form.coords.lon}${form.coords.accuracy_m != null ? ` ±${form.coords.accuracy_m}m` : ""})` : ""}
+              </span>
+              <button
+                type="button"
+                className={`min-h-[40px] px-3 text-xs ${form.locationMode === "unknown" ? "primary" : ""}`}
+                onClick={() =>
+                  setForm((f) => ({
+                    ...f,
+                    locationMode: f.locationMode === "unknown" ? "landmark" : "unknown",
+                    coords: f.locationMode === "unknown" ? f.coords : null,
+                  }))
+                }
+              >
+                {form.locationMode === "unknown" ? "Unknown location selected (tap to enter landmark)" : "Mark location as Unknown"}
+              </button>
+            </div>
+          </div>
 
           <label>
-            {t.message}
+            <div className="flex items-center justify-between gap-2">
+              <span>{t.whatHappened}</span>
+              <small
+                className={
+                  validationState.charCount > MAX_REPORT_CHARS ? "text-[#B42318] font-semibold" : "text-slate-600"
+                }
+              >
+                {validationState.charCount} / {MAX_REPORT_CHARS}
+              </small>
+            </div>
             <textarea
               required
               rows={3}
-              maxLength={1000}
-              placeholder={t.messagePh}
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
+              placeholder={t.whatHappenedPh}
+              value={form.message}
+              onChange={(e) => {
+                setSubmitErrors([]);
+                setForm((f) => ({ ...f, message: e.target.value }));
+              }}
             />
           </label>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
-            <div className="font-semibold text-slate-800">{t.voiceLabel}</div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void toggleVoiceRecording()}
-                className={`inline-flex items-center gap-1.5 ${recording ? "warn" : ""}`}
-              >
-                {recording ? <Square size={14} /> : <Mic size={14} />}
-                {recording ? `${t.voiceStop} (${recordSec}s / 60s)` : t.voiceStart}
-              </button>
-              {voiceDraft && (
-                <>
-                  <span className="chip inline-flex items-center gap-1">
-                    <Volume2 size={13} />
-                    {voiceDraft.duration_s}s ({(voiceDraft.blob.size / 1024).toFixed(1)} KB)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      URL.revokeObjectURL(voiceDraft.url);
-                      setVoiceDraft(null);
-                    }}
-                  >
-                    {t.voiceClear}
-                  </button>
-                </>
-              )}
-            </div>
-            {voiceDraft && <audio controls className="w-full h-8" src={voiceDraft.url} />}
-            {voiceErr && <div className="text-amber-800">{voiceErr}</div>}
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-3">
-            <label>
-              {t.headcount}
-              <input
-                type="number"
-                min={0}
-                max={10000}
-                placeholder="Unknown"
-                value={headcount}
-                onChange={(e) => setHeadcount(e.target.value)}
-              />
-            </label>
-            <label>
-              {t.contact}
-              <input maxLength={200} placeholder={t.contactPh} value={contactPref} onChange={(e) => setContactPref(e.target.value)} />
-            </label>
-          </div>
-
           <div className="space-y-1">
-            <span className="text-xs font-medium text-slate-700">{t.extraNeeds}</span>
-            <div className="flex flex-wrap gap-2 text-xs">
-              {(["evacuation", "medical_request", "food", "water", "shelter", "blocked_access"] as const).map((nc) => (
-                <label key={nc} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1">
-                  <input
-                    type="checkbox"
-                    checked={extraNeeds.includes(nc)}
-                    onChange={(e) =>
-                      setExtraNeeds((prev) => (e.target.checked ? [...prev, nc] : prev.filter((x) => x !== nc)))
-                    }
-                  />
-                  {nc.replace("_", " ")}
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-3">
-            <label>
-              {t.accessLabel}
-              <input maxLength={200} placeholder={t.accessPh} value={accessSupport} onChange={(e) => setAccessSupport(e.target.value)} />
-            </label>
-            <label>
-              {t.onsetLabel}
-              <input type="datetime-local" value={onsetAt} onChange={(e) => setOnsetAt(e.target.value)} />
+            <label className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3">
+              <input
+                type="checkbox"
+                checked={form.dangerReported}
+                onChange={(e) => setForm((f) => ({ ...f, dangerReported: e.target.checked }))}
+                className="mt-1"
+              />
+              <span>
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#B42318]">
+                  <ShieldAlert size={16} aria-hidden="true" />
+                  <span>{t.dangerFlag}</span>
+                </span>
+                <small className="block text-xs text-slate-700 mt-0.5">{t.dangerNoteUnchecked}</small>
+              </span>
             </label>
           </div>
 
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={danger} onChange={(e) => setDanger(e.target.checked)} />
-            <span className="inline-flex items-center gap-1.5 text-rose-800 font-semibold">
-              <ShieldAlert size={15} />
-              {t.danger}
-            </span>
-          </label>
+          <div>
+            <button
+              type="button"
+              className="text-sm"
+              aria-expanded={showMoreDetails}
+              onClick={() => setShowMoreDetails((v) => !v)}
+            >
+              {showMoreDetails ? "Hide optional details" : "Add optional details (headcount, needs, voice)"}
+            </button>
 
-          <button className="primary flex items-center justify-center w-full gap-2" disabled={busy || !canSubmit}>
-            <Send size={16} />
-            {online ? t.submit : t.saveOffline}
-          </button>
-          <div className="text-xs text-slate-500 text-center">{t.noAutoDispatch}</div>
-        </form>
+            {showMoreDetails && (
+              <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3">
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <label className="text-sm">
+                    <span>People needing help (leave blank for Unknown)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      placeholder="Unknown"
+                      value={form.headcount}
+                      onChange={(e) => setForm((f) => ({ ...f, headcount: e.target.value }))}
+                    />
+                  </label>
+                  <label className="text-sm">
+                    <span>Optional callback contact</span>
+                    <input
+                      maxLength={200}
+                      placeholder="Phone or neighbor note (optional)"
+                      value={form.contactPref}
+                      onChange={(e) => setForm((f) => ({ ...f, contactPref: e.target.value }))}
+                    />
+                  </label>
+                </div>
 
-        <section className="panel space-y-3">
-          <div className="row">
-            <h2>{t.myReports}</h2>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => void syncQueue()}
-                disabled={busy}
-                className="inline-flex gap-1.5 items-center text-xs"
-              >
-                <RefreshCcw size={14} />
-                {t.refresh}
-              </button>
-              {rows.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void clearCitizenDeviceData().then(refreshFromIdb);
-                  }}
-                  className="inline-flex gap-1.5 items-center text-xs warn"
-                >
-                  <Trash2 size={14} />
-                  {t.clear}
-                </button>
-              )}
-            </div>
-          </div>
-          {note && (
-            <p role="alert" className="text-amber-800 text-xs">
-              {note}
-            </p>
-          )}
-          {!rows.length ? (
-            <div className="notice">{t.empty}</div>
-          ) : (
-            <div className="space-y-3" aria-live="polite">
-              {rows.map((r) => (
-                <article key={r.idempotency_key} className="border-t border-slate-100 pt-3 space-y-1.5 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <strong className="capitalize text-sm">{r.help_type.replace("_", " ")}</strong>
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold ${
-                        r.report_id ? "bg-emerald-100 text-emerald-900" : "bg-amber-100 text-amber-950"
-                      }`}
-                    >
-                      {r.report_id ? <CheckCircle2 size={13} /> : <Clock size={13} />}
-                      {r.report_id ? `${t.deliveredBadge} (${r.citizen_stage || r.local_state})` : t.pendingBadge}
-                    </span>
+                <div className="space-y-1 text-xs">
+                  <span className="font-semibold text-slate-700">Additional needs</span>
+                  <div className="flex flex-wrap gap-2">
+                    {(["evacuation", "medical_request", "food", "water", "shelter", "blocked_access"] as const).map((nc) => (
+                      <label key={nc} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={form.additionalNeeds.includes(nc)}
+                          onChange={(e) =>
+                            setForm((f) => ({
+                              ...f,
+                              additionalNeeds: e.target.checked
+                                ? [...f.additionalNeeds, nc]
+                                : f.additionalNeeds.filter((x) => x !== nc),
+                            }))
+                          }
+                        />
+                        <span>{nc.replace("_", " ")}</span>
+                      </label>
+                    ))}
                   </div>
-                  <p className="break-words text-sm text-slate-900">{r.message}</p>
-                  {r.landmark && <div className="text-slate-600">Landmark: {r.landmark}</div>}
-                  {!r.report_id && (
-                    <div className="notice space-y-1">
-                      <div>{t.queuedNote}</div>
-                      <div className="text-slate-600">
-                        Attempts: {r.retry_count || 0}
-                        {r.last_error ? ` · Last error: ${r.last_error}` : ""}
-                        {r.next_retry_at ? ` · Next retry: ${formatIST(r.next_retry_at)}` : ""}
-                      </div>
-                    </div>
-                  )}
-                  {r.report_id && (
-                    <div className="notice space-y-1">
-                      <div>
-                        Report ID: <code>{r.report_id}</code> · Stage: <strong>{r.citizen_stage || r.local_state}</strong> · Received:{" "}
-                        {formatIST(r.received_at)}
-                      </div>
-                      {(r.mission_status || r.assignment_status) && (
-                        <div>
-                          {r.mission_status ? `Mission: ${r.mission_status}` : ""}
-                          {r.assignment_status ? ` · Assignment: ${r.assignment_status} (subject to human verification)` : ""}
-                        </div>
-                      )}
-                      {r.has_audio && (
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <span className="chip">
-                            Voice note: {r.audio_uploaded ? "Uploaded to server" : "Pending separate upload"}
-                          </span>
-                          {!r.audio_uploaded && online && (
-                            <button
-                              type="button"
-                              className="text-xs px-2 py-0.5"
-                              onClick={() => void uploadSingleAudio(r)}
-                            >
-                              {t.uploadAudioNow}
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </article>
-              ))}
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <label className="text-sm">
+                    <span>Accessibility or mobility need</span>
+                    <input
+                      maxLength={200}
+                      placeholder="Wheelchair, infant, oxygen, elderly"
+                      value={form.accessSupport}
+                      onChange={(e) => setForm((f) => ({ ...f, accessSupport: e.target.value }))}
+                    />
+                  </label>
+                  <label className="text-sm">
+                    <span>When did this start? (optional)</span>
+                    <input
+                      type="datetime-local"
+                      value={form.onsetAt}
+                      onChange={(e) => setForm((f) => ({ ...f, onsetAt: e.target.value }))}
+                    />
+                  </label>
+                </div>
+
+                <div className="space-y-2 border-t border-slate-200 pt-2">
+                  <div className="text-xs font-semibold text-slate-700">
+                    Optional voice clip (uploaded separately so text report is never delayed)
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void toggleVoiceRecording()}
+                      className={`inline-flex items-center gap-1.5 text-sm ${recording ? "warn" : ""}`}
+                    >
+                      {recording ? <Square size={14} /> : <Mic size={14} />}
+                      <span>{recording ? `Stop (${recordSec}s / 60s)` : "Record voice clip"}</span>
+                    </button>
+                    {voiceDraft && (
+                      <>
+                        <span className="chip inline-flex items-center gap-1 text-xs">
+                          <Volume2 size={13} />
+                          {voiceDraft.duration_s}s ({(voiceDraft.blob.size / 1024).toFixed(1)} KB)
+                        </span>
+                        <button
+                          type="button"
+                          className="text-xs"
+                          onClick={() => {
+                            URL.revokeObjectURL(voiceDraft.url);
+                            setVoiceDraft(null);
+                          }}
+                        >
+                          Remove clip
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {voiceDraft && <audio controls className="w-full h-8" src={voiceDraft.url} />}
+                  {voiceErr && <div className="text-xs text-amber-900">{voiceErr}</div>}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Explicit Send Review Card */}
+          <div className="rounded-xl border border-slate-300 bg-slate-50 p-3.5 space-y-1.5 text-xs">
+            <strong className="text-sm text-[#122F40] block">{t.reviewHeading}</strong>
+            <div>Help type: <strong>{t.helpLabels[form.helpType]}</strong> · Who: <strong>{form.whoNeedsHelp}</strong></div>
+            <div>
+              Location: <strong>{form.locationMode}</strong>
+              {form.locationMode !== "unknown" && form.landmark ? ` (${form.landmark})` : ""}
+              {form.coords ? ` · ${form.coords.lat}, ${form.coords.lon}` : ""}
             </div>
+            <div>
+              Immediate danger: <strong>{form.dangerReported ? "Reported" : "Not reported"}</strong> · Characters:{" "}
+              <strong>{validationState.charCount}</strong> / {MAX_REPORT_CHARS}
+            </div>
+          </div>
+
+          {submitErrors.length > 0 && (
+            <ErrorState message={submitErrors.join(" ")} onDismiss={() => setSubmitErrors([])} />
           )}
-        </section>
-      </div>
+
+          <button
+            type="submit"
+            disabled={busy || !validationState.valid}
+            className="primary w-full min-h-[52px] inline-flex items-center justify-center gap-2 text-base"
+          >
+            <Send size={17} aria-hidden="true" />
+            <span>
+              {busy
+                ? "Submitting…"
+                : !online
+                  ? t.saveRetry
+                  : walkthroughActive
+                    ? t.sendDrill
+                    : t.sendLive}
+            </span>
+          </button>
+          <p className="text-xs text-slate-600 text-center m-0">{t.noAutoDispatch}</p>
+        </form>
+      )}
+
+      {subView === "location" && (
+        <CitizenLocationPicker
+          form={form}
+          geoCache={geoCache}
+          viewport={geoCache?.viewport || viewport}
+          online={online}
+          lowBandwidth={lowBw}
+          walkthroughActive={walkthroughActive}
+          onApply={(picked) => {
+            setForm((prev) => ({
+              ...prev,
+              locationMode: picked.locationMode,
+              landmark: picked.landmark,
+              coords: picked.coords,
+            }));
+            navigateView("report");
+          }}
+          onCancel={() => navigateView("report")}
+        />
+      )}
+
+      {subView === "reports" && (
+        <CitizenReportsList
+          rows={rows}
+          filter={listFilter}
+          onFilterChange={setListFilter}
+          onOpenDetail={(key) => {
+            setSelectedDetailKey(key);
+            navigateView("detail");
+          }}
+          onNewReport={() => {
+            setForm(INITIAL_CITIZEN_FORM);
+            setEditingDraftKey(null);
+            navigateView("report");
+          }}
+          onRetryDraft={(key) => void sendOrTrackSingle(key)}
+          onOpenQueue={() => navigateView("queue")}
+          busy={busy}
+        />
+      )}
+
+      {subView === "detail" && (
+        <CitizenReceiptDetail
+          draft={selectedDetailDraft}
+          online={online}
+          busy={busy}
+          onBack={() => navigateView("reports")}
+          onRefreshStatus={(key) => sendOrTrackSingle(key, { forceAudio: true })}
+          onRetrySend={(key) => void sendOrTrackSingle(key)}
+          onRemoveLocal={async (key) => {
+            await deleteCitizenDraft(key).catch(() => {});
+            await refreshFromIdb();
+            navigateView("reports");
+          }}
+        />
+      )}
+
+      {subView === "queue" && (
+        <CitizenOfflineQueue
+          rows={rows}
+          online={online}
+          busy={busy}
+          retryingKeys={retryingKeys}
+          storageError={storageError}
+          onBack={() => navigateView("reports")}
+          onRetryAll={() => void syncEligibleQueue()}
+          onRetryOne={(key) => void sendOrTrackSingle(key)}
+          onEditDraft={(draft, asNewCopy) => {
+            setForm({
+              whoNeedsHelp: draft.who_needs_help || "self",
+              incidentId: draft.incident_id || "",
+              helpType: draft.help_type,
+              locationMode: draft.location_mode,
+              landmark: draft.landmark || "",
+              coords:
+                draft.latitude != null && draft.longitude != null
+                  ? {
+                      lat: draft.latitude,
+                      lon: draft.longitude,
+                      accuracy_m: draft.accuracy_m ?? null,
+                      observed_at: draft.observed_at || draft.created_at,
+                    }
+                  : null,
+              message: draft.message,
+              headcount: draft.headcount != null ? String(draft.headcount) : "",
+              dangerReported: draft.danger_reported,
+              contactPref: draft.contact_pref || "",
+              additionalNeeds: draft.additional_needs || [],
+              accessSupport: draft.accessibility_support || "",
+              onsetAt: draft.onset_at ? draft.onset_at.slice(0, 16) : "",
+            });
+            setEditingDraftKey(asNewCopy ? null : draft.idempotency_key);
+            navigateView("report");
+          }}
+          onDiscardOne={async (key) => {
+            await deleteCitizenDraft(key).catch(() => {});
+            await refreshFromIdb();
+          }}
+        />
+      )}
+
+      {subView === "hazards" && (
+        <CitizenHazardView
+          onBack={() => navigateView("home")}
+          onTransferToEmergencyReport={(prefill) => {
+            setForm((prev) => ({
+              ...prev,
+              helpType: "road_hazard",
+              landmark: prefill.landmark || prev.landmark,
+              locationMode: prefill.lat != null && prefill.lon != null ? "pin" : "landmark",
+              coords:
+                prefill.lat != null && prefill.lon != null
+                  ? { lat: prefill.lat, lon: prefill.lon, accuracy_m: null, observed_at: new Date().toISOString() }
+                  : prev.coords,
+              message: prefill.description || prev.message,
+            }));
+            navigateView("report");
+          }}
+        />
+      )}
+
+      {subView === "more" && (
+        <CitizenMoreView
+          prefs={prefs}
+          onUpdatePrefs={updatePrefs}
+          rows={rows}
+          cachedPlacesCount={cachedLandmarks.length}
+          installPrompt={installPrompt}
+          onConsumeInstallPrompt={() => setInstallPrompt(null)}
+          onRefreshGeoCache={refreshGeoCache}
+          onOpenQueue={() => navigateView("queue")}
+          onOpenHazards={() => navigateView("hazards")}
+          onRemoveIndividualReceipt={async (key) => {
+            await deleteCitizenDraft(key).catch(() => {});
+            await refreshFromIdb();
+            setNote("Local receipt removed from this browser. Unsent drafts and server records were unchanged.");
+          }}
+          onClearReceivedOnly={async () => {
+            const count = await clearReceivedHistoryOnly().catch(() => 0);
+            await refreshFromIdb();
+            setNote(`Removed ${count} received receipt(s) locally while preserving unsent queue drafts.`);
+          }}
+          onClearAllDeviceData={async () => {
+            await clearCitizenDeviceData().catch(() => {});
+            await refreshFromIdb();
+            setGeoCache(null);
+            setNote("All local browser drafts and cached places cleared.");
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -3,20 +3,27 @@ import type { LayerToggles } from "./MapLibreView";
 
 export function StatusAndLegend({
   manifest,
+  layers,
   live,
   lastSynced,
   toggles,
   onToggle,
 }: {
   manifest: MapManifest | null;
+  layers?: Record<string, GeoJSON.FeatureCollection>;
   live: boolean;
   lastSynced: string | null;
   toggles: LayerToggles;
   onToggle: (next: LayerToggles) => void;
 }) {
+  const layerNote = (key: string, emptyReason: string) => {
+    const fc = layers?.[key];
+    if (!fc) return "Unavailable (not loaded)";
+    return fc.features.length > 0 ? `${fc.features.length} feature(s)` : emptyReason;
+  };
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-2 text-xs">
+      <div className="flex flex-wrap gap-2 text-sm">
         <span className="chip">{live ? "WS Live" : "Polling (5s manifest)"}</span>
         <span className="chip">Synced: {formatIST(lastSynced)}</span>
         <span className="chip">
@@ -29,93 +36,93 @@ export function StatusAndLegend({
         </span>
         <span className="chip">
           Weather observed:{" "}
-          {manifest?.weather_observed_at ? formatIST(manifest.weather_observed_at) : "Waiting for data"}
+          {manifest?.weather_observed_at ? formatIST(manifest.weather_observed_at) : "Provider not configured"}
         </span>
       </div>
 
-      <div className="rounded-xl border border-slate-200 p-3 space-y-2 bg-slate-50">
-        <div className="flex flex-wrap gap-3 text-xs items-center">
-          <label className="flex items-center gap-1.5 font-medium">
+      <div className="rounded-xl border border-slate-300 p-3 space-y-2.5 bg-slate-50">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-sm">
+          <label className="flex items-center gap-2 font-medium">
             <input
               type="checkbox"
               checked={toggles.grid}
               onChange={(e) => onToggle({ ...toggles, grid: e.target.checked })}
             />
-            Estimated new-water coverage (250 m)
+            <span>Estimated new-water (250 m) · <small>{layerNote("grid", "No prior satellite analysis")}</small></span>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               checked={toggles.roads}
               onChange={(e) => onToggle({ ...toggles, roads: e.target.checked })}
             />
-            Roads &amp; closures
+            <span>Roads &amp; closures · <small>{layerNote("roads", "No road extract imported")}</small></span>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               checked={toggles.warnings}
               onChange={(e) => onToggle({ ...toggles, warnings: e.target.checked })}
             />
-            Warnings
+            <span>Warnings · <small>{layerNote("warnings", "No weather warnings active")}</small></span>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               checked={toggles.stations}
               onChange={(e) => onToggle({ ...toggles, stations: e.target.checked })}
             />
-            Stations
+            <span>Stations · <small>{layerNote("stations", "No weather stations synced")}</small></span>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               checked={toggles.routes}
               onChange={(e) => onToggle({ ...toggles, routes: e.target.checked })}
             />
-            Routes
+            <span>Approved routes · <small>{layerNote("routes", "None active")}</small></span>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               checked={toggles.operations}
               onChange={(e) => onToggle({ ...toggles, operations: e.target.checked })}
             />
-            Operations
+            <span>Operations · <small>{layerNote("operations", "None recorded")}</small></span>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               checked={toggles.hazardsCandidate ?? true}
               onChange={(e) => onToggle({ ...toggles, hazardsCandidate: e.target.checked })}
             />
-            Candidate water
+            <span>Candidate water · <small>{layerNote("hazards_candidate", "None active")}</small></span>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               checked={toggles.hazardsVerified ?? true}
               onChange={(e) => onToggle({ ...toggles, hazardsVerified: e.target.checked })}
             />
-            Verified inundation
+            <span>Verified inundation · <small>{layerNote("hazards_verified", "None verified")}</small></span>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               checked={toggles.assets ?? true}
               onChange={(e) => onToggle({ ...toggles, assets: e.target.checked })}
             />
-            Exposed assets
+            <span>Exposed assets · <small>{layerNote("assets", "No assets imported")}</small></span>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               checked={toggles.inspections ?? true}
               onChange={(e) => onToggle({ ...toggles, inspections: e.target.checked })}
             />
-            Inspected damage
+            <span>Inspected damage · <small>{layerNote("inspections", "No inspections yet")}</small></span>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-2">
             Opacity
             <input
               type="range"
@@ -124,30 +131,30 @@ export function StatusAndLegend({
               step={0.1}
               value={toggles.opacity}
               onChange={(e) => onToggle({ ...toggles, opacity: Number(e.target.value) })}
-              className="w-20"
+              className="w-24"
             />
           </label>
         </div>
 
         <div className="flex flex-wrap gap-3 text-xs items-center pt-1 border-t border-slate-200">
-          <span className="font-semibold">New-water % of valid area:</span>
+          <span className="font-semibold">Estimated new-water coverage:</span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-3 h-3 border border-slate-400 inline-block" /> 0% No new water detected (not "safe")
+            <span className="w-3 h-3 border border-slate-400 bg-[#E2E8F0] inline-block" /> 0% Assessed zero (not "safe")
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-3 h-3 inline-block" style={{ background: "#FEE5D9" }} /> &gt;0–10% Small
+            <span className="w-3 h-3 inline-block border border-slate-300" style={{ background: "#FEE2E2" }} /> &gt;0–10%
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-3 h-3 inline-block" style={{ background: "#FCAE91" }} /> &gt;10–30% Moderate
+            <span className="w-3 h-3 inline-block border border-slate-300" style={{ background: "#FCA5A5" }} /> &gt;10–30%
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-3 h-3 inline-block" style={{ background: "#FB6A4A" }} /> &gt;30–60% Large
+            <span className="w-3 h-3 inline-block border border-slate-300" style={{ background: "#EF4444" }} /> &gt;30–60%
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-3 h-3 inline-block" style={{ background: "#A50F15" }} /> &gt;60–100% Very large
+            <span className="w-3 h-3 inline-block border border-slate-300" style={{ background: "#991B1B" }} /> &gt;60%
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-3 h-3 bg-slate-400 inline-block border border-dashed border-slate-700" /> Unknown (insufficient coverage)
+            <span className="w-3 h-3 bg-slate-400 inline-block border border-dashed border-slate-700" /> Inadequate observations
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="w-3 h-3 border-2 border-blue-700 inline-block" /> Persistent water

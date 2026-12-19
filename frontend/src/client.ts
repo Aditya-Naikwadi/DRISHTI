@@ -53,8 +53,13 @@ export function formatIST(iso?: string | null): string {
   return (
     d.toLocaleString("en-IN", {
       timeZone: "Asia/Kolkata",
-      dateStyle: "short",
-      timeStyle: "medium",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
     }) + " IST"
   );
 }
@@ -252,11 +257,37 @@ export type ReplayDataset = {
   }>;
 };
 
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly retryAfterMs?: number;
+
+  constructor(message: string, status: number, code = "request_failed", retryAfterMs?: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+export function parseRetryAfterMs(headerVal: string | null): number | undefined {
+  if (!headerVal) return undefined;
+  const sec = Number(headerVal.trim());
+  if (Number.isFinite(sec) && sec > 0) return Math.min(120000, Math.round(sec * 1000));
+  const at = Date.parse(headerVal);
+  if (!Number.isNaN(at)) {
+    const diff = at - Date.now();
+    if (diff > 0) return Math.min(120000, diff);
+  }
+  return undefined;
+}
+
 export async function fetchManifest(
   incidentId: string,
   prevEtag: string,
   signal?: AbortSignal,
-): Promise<{ unchanged: boolean; manifest?: MapManifest }> {
+): Promise<{ unchanged: boolean; manifest?: MapManifest; serverTime?: string | null }> {
   const headers: Record<string, string> = {};
   if (memToken) headers.Authorization = `Bearer ${memToken}`;
   if (prevEtag) headers["If-None-Match"] = prevEtag;
@@ -266,10 +297,24 @@ export async function fetchManifest(
     headers,
     signal,
   });
-  if (resp.status === 304) return { unchanged: true };
-  if (!resp.ok) throw new Error(`Manifest check failed (${resp.status})`);
+  const dateHdr = resp.headers.get("Date");
+  const hdrIso = dateHdr && !Number.isNaN(Date.parse(dateHdr)) ? new Date(Date.parse(dateHdr)).toISOString() : null;
+  if (resp.status === 304) return { unchanged: true, serverTime: hdrIso };
+  if (resp.status === 401 || resp.status === 403) {
+    throw new ApiError("Session expired", resp.status, "session_expired");
+  }
+  if (!resp.ok) {
+    const retryAfterMs = parseRetryAfterMs(resp.headers.get("Retry-After"));
+    const code =
+      resp.status === 429
+        ? "rate_limited"
+        : resp.status >= 500
+          ? "unreachable"
+          : "request_failed";
+    throw new ApiError(`Manifest check failed (${resp.status})`, resp.status, code, retryAfterMs);
+  }
   const manifest = (await resp.json()) as MapManifest;
-  return { unchanged: false, manifest };
+  return { unchanged: false, manifest, serverTime: manifest.server_time || hdrIso };
 }
 
 export type Health = {
@@ -597,40 +642,97 @@ export function getAuthToken(): string {
   return memToken;
 }
 
-export async function api<T>(path: string, options: { method?: string; body?: unknown; formData?: FormData } = {}): Promise<T> {
+export async function api<T>(
+  path: string,
+  options: { method?: string; body?: unknown; formData?: FormData; signal?: AbortSignal } = {},
+): Promise<T> {
   const method = options.method || (options.body !== undefined || options.formData ? "POST" : "GET");
   const headers: Record<string, string> = {};
   if (memToken) headers.Authorization = `Bearer ${memToken}`;
   if (memCsrf && method !== "GET") headers["X-CSRF-Token"] = memCsrf;
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
 
-  const response = await fetch("/api/" + path, {
-    cache: "no-store",
-    credentials: "same-origin",
-    method,
-    headers,
-    body: options.formData ? options.formData : options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    signal: AbortSignal.timeout(15000),
-  });
-  const text = await response.text();
-  let data: Record<string, unknown> = {};
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(new DOMException("Request timed out", "TimeoutError")), 15000);
+  const onExternalAbort = () => controller.abort(options.signal?.reason);
+  if (options.signal) {
+    if (options.signal.aborted) {
+      controller.abort(options.signal.reason);
+    } else {
+      options.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
   try {
-    data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  } catch {
-    data = {};
+    const response = await fetch("/api/" + path, {
+      cache: "no-store",
+      credentials: "same-origin",
+      method,
+      headers,
+      body: options.formData ? options.formData : options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let data: Record<string, unknown> = {};
+    try {
+      data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    } catch {
+      data = {};
+    }
+    if (!response.ok) {
+      const retryAfterMs = parseRetryAfterMs(response.headers.get("Retry-After"));
+      const code =
+        response.status === 401
+          ? "unauthorized"
+          : response.status === 403
+            ? "forbidden"
+            : response.status === 409
+              ? "conflict"
+              : response.status === 429
+                ? "rate_limited"
+                : response.status >= 500
+                  ? "unreachable"
+                  : "request_failed";
+      throw new ApiError(
+        typeof data.detail === "string" ? data.detail : `Request failed (${response.status})`,
+        response.status,
+        code,
+        retryAfterMs,
+      );
+    }
+    return data as T;
+  } finally {
+    globalThis.clearTimeout(timer);
+    if (options.signal) {
+      options.signal.removeEventListener("abort", onExternalAbort);
+    }
   }
-  if (!response.ok) {
-    throw new Error(typeof data.detail === "string" ? data.detail : `Request failed (${response.status})`);
-  }
-  return data as T;
 }
 
 // --- IndexedDB Citizen Queue & Old Exercise Quarantine ---
 
+export type CitizenDeliveryState = "saved_local" | "unconfirmed" | "received" | "rejected";
+
+export type TrackReportResponse = {
+  id: string;
+  help_type: string;
+  status: "received" | "reviewed" | "linked" | "resolved";
+  citizen_stage?: string | null;
+  received_at: string;
+  acknowledged_at?: string | null;
+  reviewed_at?: string | null;
+  mission_status: string | null;
+  assignment_status: string | null;
+  held_reason?: string | null;
+  version: number;
+};
+
 export type CitizenDraft = {
   idempotency_key: string;
   tracking_secret: string;
+  local_ref?: string;
   incident_id?: string | null;
+  who_needs_help?: "self" | "other" | "unknown";
   help_type: "evacuation" | "medical" | "supplies" | "road_hazard" | "other";
   message: string;
   headcount: number | null;
@@ -654,6 +756,9 @@ export type CitizenDraft = {
   last_attempt_at?: string | null;
   next_retry_at?: string | null;
   last_error?: string | null;
+  rejected_reason?: string | null;
+  payload_locked?: boolean;
+  delivery_state?: CitizenDeliveryState;
   has_audio?: boolean;
   audio_uploaded?: boolean;
   audio_duration_s?: number | null;
@@ -662,11 +767,150 @@ export type CitizenDraft = {
   local_state: "queued" | "sending" | "received" | "reviewed" | "linked" | "resolved";
   citizen_stage?: string | null;
   report_id?: string;
+  acknowledged_at?: string | null;
+  reviewed_at?: string | null;
   mission_status?: string | null;
   assignment_status?: string | null;
+  held_reason?: string | null;
+  last_checked_at?: string | null;
   received_at?: string;
   created_at: string;
   expires_at: string;
+};
+
+export function shortLocalRef(draft: Pick<CitizenDraft, "idempotency_key" | "local_ref" | "report_id">): string {
+  if (draft.report_id) return draft.report_id;
+  if (draft.local_ref) return draft.local_ref;
+  const tail = draft.idempotency_key.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase();
+  return `LOC-${tail || "DRAFT"}`;
+}
+
+export function migrateCitizenDraft(raw: Partial<CitizenDraft> & Pick<CitizenDraft, "idempotency_key" | "tracking_secret">): CitizenDraft {
+  const createdAt = raw.created_at || new Date().toISOString();
+  const expiresAt = raw.expires_at || new Date(Date.now() + 30 * 86400 * 1000).toISOString();
+  let deliveryState: CitizenDeliveryState = raw.delivery_state || "saved_local";
+  if (!raw.delivery_state) {
+    if (raw.report_id) deliveryState = "received";
+    else if (raw.rejected_reason) deliveryState = "rejected";
+    else if (raw.local_state === "sending" || (raw.retry_count ?? 0) > 0) deliveryState = "unconfirmed";
+    else deliveryState = "saved_local";
+  }
+  return {
+    idempotency_key: raw.idempotency_key,
+    tracking_secret: raw.tracking_secret,
+    local_ref: raw.local_ref || shortLocalRef({ idempotency_key: raw.idempotency_key, report_id: raw.report_id }),
+    incident_id: raw.incident_id ?? null,
+    who_needs_help: raw.who_needs_help || "self",
+    help_type: raw.help_type || "evacuation",
+    message: raw.message || "",
+    headcount: raw.headcount ?? null,
+    danger_reported: Boolean(raw.danger_reported),
+    contact_pref: raw.contact_pref ?? null,
+    location_mode: raw.location_mode || "landmark",
+    landmark: raw.landmark ?? null,
+    latitude: raw.latitude ?? null,
+    longitude: raw.longitude ?? null,
+    accuracy_m: raw.accuracy_m ?? null,
+    observed_at: raw.observed_at ?? null,
+    source_language: raw.source_language || "en",
+    additional_needs: Array.isArray(raw.additional_needs) ? raw.additional_needs : [],
+    onset_at: raw.onset_at ?? null,
+    onset_confidence: raw.onset_confidence || "unknown",
+    accessibility_support: raw.accessibility_support ?? null,
+    low_bandwidth: Boolean(raw.low_bandwidth),
+    offline_queued: Boolean(raw.offline_queued),
+    client_queued_at: raw.client_queued_at ?? createdAt,
+    retry_count: raw.retry_count ?? 0,
+    last_attempt_at: raw.last_attempt_at ?? null,
+    next_retry_at: raw.next_retry_at ?? null,
+    last_error: raw.last_error ?? null,
+    rejected_reason: raw.rejected_reason ?? null,
+    payload_locked: Boolean(raw.payload_locked || deliveryState === "unconfirmed" || Boolean(raw.report_id)),
+    delivery_state: deliveryState,
+    has_audio: Boolean(raw.has_audio),
+    audio_uploaded: Boolean(raw.audio_uploaded),
+    audio_duration_s: raw.audio_duration_s ?? null,
+    audio_size_bytes: raw.audio_size_bytes ?? null,
+    audio_error: raw.audio_error ?? null,
+    local_state: raw.local_state || (raw.report_id ? "received" : "queued"),
+    citizen_stage: raw.citizen_stage ?? null,
+    report_id: raw.report_id,
+    acknowledged_at: raw.acknowledged_at ?? null,
+    reviewed_at: raw.reviewed_at ?? null,
+    mission_status: raw.mission_status ?? null,
+    assignment_status: raw.assignment_status ?? null,
+    held_reason: raw.held_reason ?? null,
+    last_checked_at: raw.last_checked_at ?? null,
+    received_at: raw.received_at,
+    created_at: createdAt,
+    expires_at: expiresAt,
+  };
+}
+
+export function isStorageQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return msg.includes("quota") || msg.includes("storage") || (err instanceof DOMException && err.name === "QuotaExceededError");
+}
+
+export type PublicAlertRecord = {
+  id: string;
+  official_id: string;
+  version?: number;
+  supersedes_id?: string | null;
+  superseded_by_id?: string | null;
+  status: "current" | "updated" | "expired" | "cancelled";
+  issuer: string;
+  authority?: string | null;
+  hazard_type: string;
+  affected_area: string;
+  district?: string | null;
+  severity: string;
+  severity_words?: string;
+  issued_at: string;
+  expires_at: string | null;
+  source: string;
+  source_language?: string | null;
+  headline: string;
+  message: string;
+  instructions?: string | null;
+  translated_text?: string | null;
+  translation_source?: string | null;
+  original_url?: string | null;
+  boundary_geojson?: GeoJSON.Geometry | null;
+  boundary_scope?: "district" | "local" | null;
+  fetched_at?: string | null;
+};
+
+export type PublicAlertFeed = {
+  status: "ok" | "unavailable" | "error";
+  fetched_at: string | null;
+  coverage_area: string;
+  reason?: string | null;
+  alerts: PublicAlertRecord[];
+};
+
+export type PublicSiteRecord = {
+  id: string;
+  incident_id: string;
+  name: string;
+  site_type: string;
+  latitude: number;
+  longitude: number;
+  receiving_authorized?: boolean;
+  status?: string | null;
+  capacity?: number | null;
+  available_places?: number | null;
+  services?: string[];
+  accessibility?: string[];
+  address?: string | null;
+  landmark?: string | null;
+  verified_at?: string | null;
+  public_contact?: string | null;
+  contact_source?: string | null;
+  travel_route_eligible?: boolean | null;
+  eligible_distance_m?: number | null;
+  eligible_route_geojson?: GeoJSON.Geometry | null;
+  access_notes?: string | null;
 };
 
 export type CitizenGeoCache = {
@@ -680,15 +924,7 @@ export type CitizenGeoCache = {
     center_lat: number | null;
     center_lon: number | null;
   }>;
-  sites: Array<{
-    id: string;
-    incident_id: string;
-    name: string;
-    site_type: string;
-    latitude: number;
-    longitude: number;
-    receiving_authorized?: boolean;
-  }>;
+  sites: PublicSiteRecord[];
   communities: Array<{
     incident_id: string;
     community_id: string;
@@ -697,6 +933,16 @@ export type CitizenGeoCache = {
     centroid_lon: number;
   }>;
   privacy_notice?: string;
+  weather?: {
+    source: string;
+    place: string;
+    summary: string;
+    unit: string;
+    value: number | string;
+    observed_at: string;
+  } | null;
+  alerts_available?: boolean;
+  alerts_feed?: PublicAlertFeed | null;
 };
 
 export type StoredAudioRecord = {
@@ -724,7 +970,7 @@ export function quarantineOldDrillQueue(): number {
   }
 }
 
-const DB_NAME = `drishti.pilot.queue.${location.host}`;
+const DB_NAME = `drishti.pilot.queue.${typeof location !== "undefined" ? location.host : "local"}`;
 const STORE = "drafts";
 const AUDIO_STORE = "audio_blobs";
 const GEO_STORE = "geo_cache";
@@ -757,13 +1003,16 @@ export async function loadCitizenDrafts(): Promise<CitizenDraft[]> {
     const store = tx.objectStore(STORE);
     const req = store.getAll();
     req.onsuccess = () => {
-      const items = (req.result as CitizenDraft[]).filter((d) => {
-        if (new Date(d.expires_at).getTime() <= now) {
-          store.delete(d.idempotency_key);
-          return false;
+      const rawItems = (req.result as Array<Partial<CitizenDraft> & Pick<CitizenDraft, "idempotency_key" | "tracking_secret">>);
+      const items: CitizenDraft[] = [];
+      for (const raw of rawItems) {
+        const migrated = migrateCitizenDraft(raw);
+        if (new Date(migrated.expires_at).getTime() <= now) {
+          store.delete(migrated.idempotency_key);
+          continue;
         }
-        return true;
-      });
+        items.push(migrated);
+      }
       items.sort((a, b) => b.created_at.localeCompare(a.created_at));
       resolve(items);
     };
@@ -773,9 +1022,21 @@ export async function loadCitizenDrafts(): Promise<CitizenDraft[]> {
 
 export async function saveCitizenDraft(draft: CitizenDraft): Promise<void> {
   const db = await openQueueDb();
+  const normalized = migrateCitizenDraft(draft);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).put(draft);
+    tx.objectStore(STORE).put(normalized);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function deleteCitizenDraft(idempotency_key: string): Promise<void> {
+  const db = await openQueueDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE, AUDIO_STORE], "readwrite");
+    tx.objectStore(STORE).delete(idempotency_key);
+    tx.objectStore(AUDIO_STORE).delete(idempotency_key);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
@@ -831,6 +1092,27 @@ export async function loadGeoCache(): Promise<CitizenGeoCache | null> {
       resolve(row?.payload || null);
     };
     req.onerror = () => reject(req.error);
+  });
+}
+
+export async function clearReceivedHistoryOnly(): Promise<number> {
+  const db = await openQueueDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE, AUDIO_STORE], "readwrite");
+    const store = tx.objectStore(STORE);
+    const req = store.getAll();
+    let deleted = 0;
+    req.onsuccess = () => {
+      for (const item of req.result as CitizenDraft[]) {
+        if (item.report_id) {
+          store.delete(item.idempotency_key);
+          tx.objectStore(AUDIO_STORE).delete(item.idempotency_key);
+          deleted += 1;
+        }
+      }
+    };
+    tx.oncomplete = () => resolve(deleted);
+    tx.onerror = () => reject(tx.error);
   });
 }
 

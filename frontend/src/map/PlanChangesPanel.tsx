@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import * as maplibregl from "maplibre-gl";
-import "maplibre-gl/dist/maplibre-gl.css";
-import { api, formatIST } from "../client";
+import { useCallback, useMemo, useEffect, useState } from "react";
+import { ApiError, api, formatIST } from "../client";
+import { ConfirmDialog } from "../shared";
+import { MapView } from "./MapView";
+import { isValidWgs84Pair, type LayerId } from "./layerRegistry";
+import type { ConnectionHealth } from "../syncStore";
 
 type RouteSummary = {
   edge_ids: string[];
@@ -211,24 +213,32 @@ function LocalMissionMapSvg({
 export function PlanChangesPanel({
   incidentId,
   incidentCenter,
+  live = false,
+  syncSeq = 0,
+  invalidationSeq = 0,
+  connectionState = "connected",
   refresh,
   onSelectIncident,
   onErr,
 }: {
   incidentId: string;
   incidentCenter: { lat: number; lon: number; zoom: number };
+  live?: boolean;
+  syncSeq?: number;
+  invalidationSeq?: number;
+  connectionState?: ConnectionHealth;
   refresh: () => Promise<void>;
   onSelectIncident?: (incId: string) => Promise<void>;
   onErr: (msg: string) => void;
 }) {
   const [data, setData] = useState<PlansPayload | null>(null);
   const [selectedVer, setSelectedVer] = useState<number | null>(null);
-  const [useOsmMap, setUseOsmMap] = useState(false);
   const [busy, setBusy] = useState(false);
-
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<maplibregl.Map | null>(null);
-  const readyRef = useRef(false);
+  const [planDecisionConfirm, setPlanDecisionConfirm] = useState<{
+    decision: "approve" | "reject";
+    versionNum: number;
+    expectedInputRevision: number;
+  } | null>(null);
 
   const loadPlans = useCallback(async () => {
     try {
@@ -240,75 +250,86 @@ export function PlanChangesPanel({
   }, [incidentId, onErr]);
 
   useEffect(() => {
-    let active = true;
     void loadPlans();
+  }, [loadPlans, syncSeq]);
+
+  useEffect(() => {
+    if (invalidationSeq > 0) setPlanDecisionConfirm(null);
+  }, [invalidationSeq]);
+
+  useEffect(() => {
+    if (live) return;
+    let active = true;
     const timer = window.setInterval(() => {
-      if (active && document.visibilityState === "visible") void loadPlans();
+      if (active && document.visibilityState === "visible" && navigator.onLine) void loadPlans();
     }, 5000);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [loadPlans]);
+  }, [live, loadPlans]);
 
   const activePlan =
     data?.plans.find((p) => p.version_num === selectedVer) || data?.plans[0] || null;
   const bridgeEdge = data?.roads?.find((r) => r.is_bridge) || data?.roads?.find((r) => r.id === "edge_ch_n1n2");
   const unreadNotifs = (data?.notifications || []).filter((n) => n.status === "unread");
 
-  useEffect(() => {
-    if (!useOsmMap || !mapContainerRef.current || mapRef.current) return;
-    const map = new maplibregl.Map({
-      container: mapContainerRef.current,
-      center: [incidentCenter.lon, incidentCenter.lat],
-      zoom: 12.5,
-      style: {
-        version: 8,
-        sources: {
-          osm: {
-            type: "raster",
-            tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-            tileSize: 256,
-            attribution: "&copy; OpenStreetMap contributors",
-          },
-        },
-        layers: [{ id: "osm-base", type: "raster", source: "osm" }],
+  const planExtraLayers = useMemo<Partial<Record<LayerId, GeoJSON.FeatureCollection>>>(() => {
+    const blockedIds = new Set((activePlan?.snapshot.blocked_edges || []).map((b) => b.edge_id));
+    const roadFeatures: GeoJSON.Feature[] = (data?.roads || []).map((r) => ({
+      type: "Feature",
+      id: r.id,
+      geometry: r.geometry,
+      properties: {
+        edge_id: r.id,
+        name: r.name,
+        obs_status: blockedIds.has(r.id) ? "closed" : "passable",
+        is_bridge: r.is_bridge,
       },
-    });
-    map.addControl(new maplibregl.NavigationControl(), "top-right");
-    map.on("load", () => {
-      readyRef.current = true;
-      map.addSource("plan-hazards", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-      map.addLayer({ id: "plan-hazards-fill", type: "fill", source: "plan-hazards", paint: { "fill-color": "#fb6a4a", "fill-opacity": 0.22 } });
-      map.addSource("plan-prev", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-      map.addLayer({ id: "plan-prev-line", type: "line", source: "plan-prev", paint: { "line-color": "#64748b", "line-width": 4, "line-dasharray": [2, 2] } });
-      map.addSource("plan-next", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-      map.addLayer({ id: "plan-next-line", type: "line", source: "plan-next", paint: { "line-color": "#0284c7", "line-width": 5 } });
-    });
-    mapRef.current = map;
-    return () => {
-      map.remove();
-      mapRef.current = null;
-      readyRef.current = false;
-    };
-  }, [useOsmMap, incidentCenter.lat, incidentCenter.lon]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!useOsmMap || !map || !readyRef.current || !data || !activePlan) return;
-    (map.getSource("plan-hazards") as maplibregl.GeoJSONSource | undefined)?.setData({
-      type: "FeatureCollection",
-      features: data.hazards.map((h) => ({ type: "Feature", geometry: h.geometry, properties: { id: h.id } })),
-    });
-    const prevFeats: GeoJSON.Feature[] = [];
-    const nextFeats: GeoJSON.Feature[] = [];
-    for (const mp of activePlan.snapshot.mission_plans) {
-      if (mp.previous_route?.geometry_geojson) prevFeats.push({ type: "Feature", geometry: mp.previous_route.geometry_geojson, properties: {} });
-      if (mp.proposed_route?.geometry_geojson) nextFeats.push({ type: "Feature", geometry: mp.proposed_route.geometry_geojson, properties: {} });
+    }));
+    const hazardFeatures: GeoJSON.Feature[] = (data?.hazards || []).map((h) => ({
+      type: "Feature",
+      id: h.id,
+      geometry: h.geometry,
+      properties: { id: h.id, hazard_type: "flood", review_status: "reviewed" },
+    }));
+    const routeFeatures: GeoJSON.Feature[] = [];
+    for (const mp of activePlan?.snapshot.mission_plans || []) {
+      if (mp.proposed_route?.geometry_geojson) {
+        routeFeatures.push({
+          type: "Feature",
+          id: `${mp.mission_id}_proposed`,
+          geometry: mp.proposed_route.geometry_geojson,
+          properties: {
+            id: mp.mission_id,
+            name: `${mp.title} (proposed route)`,
+            status: mp.route_status,
+            source: "Dijkstra replanning engine",
+          },
+        });
+      }
     }
-    (map.getSource("plan-prev") as maplibregl.GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: prevFeats });
-    (map.getSource("plan-next") as maplibregl.GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: nextFeats });
-  }, [data, activePlan, useOsmMap]);
+    const teamFeatures: GeoJSON.Feature[] = (activePlan?.snapshot.vehicle_positions || [])
+      .filter((vp) => isValidWgs84Pair(vp.longitude, vp.latitude))
+      .map((vp) => ({
+        type: "Feature",
+        id: vp.team_id,
+        geometry: { type: "Point", coordinates: [vp.longitude, vp.latitude] },
+        properties: {
+          id: vp.team_id,
+          name: vp.name,
+          kind: "team",
+          status: vp.status,
+          source: "Fleet telemetry",
+        },
+      }));
+    return {
+      roads: { type: "FeatureCollection", features: roadFeatures },
+      hazards_verified: { type: "FeatureCollection", features: hazardFeatures },
+      routes: { type: "FeatureCollection", features: routeFeatures },
+      teams: { type: "FeatureCollection", features: teamFeatures },
+    };
+  }, [activePlan, data?.hazards, data?.roads]);
 
   async function triggerSim(body: Record<string, unknown>) {
     setBusy(true);
@@ -382,9 +403,6 @@ export function PlanChangesPanel({
             </span>
           </div>
           <div className="flex gap-2">
-            <button type="button" className="text-xs" onClick={() => setUseOsmMap((v) => !v)}>
-              {useOsmMap ? "Use Offline Mission Map" : "Enable Online OSM Basemap"}
-            </button>
             <button type="button" className="text-xs" disabled={busy} onClick={() => void resetDemo()}>
               Reset Simulation
             </button>
@@ -419,13 +437,17 @@ export function PlanChangesPanel({
           <span className="text-emerald-700 font-semibold">● Green: Vehicle position</span>
         </div>
 
-        {useOsmMap ? (
-          <div className="relative rounded-xl overflow-hidden border border-slate-200">
-            <div ref={mapContainerRef} className="w-full h-[270px]" />
-          </div>
-        ) : (
-          <LocalMissionMapSvg roads={data?.roads || []} hazards={data?.hazards || []} activePlan={activePlan} />
-        )}
+        <MapView
+          viewport={incidentCenter}
+          incidentId={incidentId}
+          role="command"
+          mode="exercise"
+          extraLayers={planExtraLayers}
+          heightClass="h-[300px]"
+          title="Mission replanning GIS map"
+          schematicLabel="Exercise schematic (non-geographic)"
+          schematicSlot={<LocalMissionMapSvg roads={data?.roads || []} hazards={data?.hazards || []} activePlan={activePlan} />}
+        />
       </section>
 
       {!activePlan ? (
@@ -460,18 +482,11 @@ export function PlanChangesPanel({
                     className="primary"
                     disabled={busy}
                     onClick={() =>
-                      void api(`drishti/incidents/${incidentId}/plans/${activePlan.version_num}/decision`, {
-                        body: {
-                          decision: "approve",
-                          notes: "Commander approved revised assignments and routes",
-                          expected_input_revision: activePlan.input_revision,
-                        },
+                      setPlanDecisionConfirm({
+                        decision: "approve",
+                        versionNum: activePlan.version_num,
+                        expectedInputRevision: activePlan.input_revision,
                       })
-                        .then(async () => {
-                          await loadPlans();
-                          await refresh();
-                        })
-                        .catch((ex) => onErr(ex instanceof Error ? ex.message : "Approval failed"))
                     }
                   >
                     Approve Revised Plan
@@ -480,18 +495,11 @@ export function PlanChangesPanel({
                     type="button"
                     disabled={busy}
                     onClick={() =>
-                      void api(`drishti/incidents/${incidentId}/plans/${activePlan.version_num}/decision`, {
-                        body: {
-                          decision: "reject",
-                          notes: "Commander rejected proposed revision",
-                          expected_input_revision: activePlan.input_revision,
-                        },
+                      setPlanDecisionConfirm({
+                        decision: "reject",
+                        versionNum: activePlan.version_num,
+                        expectedInputRevision: activePlan.input_revision,
                       })
-                        .then(async () => {
-                          await loadPlans();
-                          await refresh();
-                        })
-                        .catch((ex) => onErr(ex instanceof Error ? ex.message : "Rejection failed"))
                     }
                   >
                     Reject Revision
@@ -590,6 +598,59 @@ export function PlanChangesPanel({
           </aside>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(planDecisionConfirm)}
+        title={
+          planDecisionConfirm?.decision === "approve"
+            ? `Approve revised plan v${planDecisionConfirm.versionNum}?`
+            : planDecisionConfirm
+              ? `Reject proposed plan v${planDecisionConfirm.versionNum}?`
+              : ""
+        }
+        message={
+          connectionState !== "connected"
+            ? "Connection is reconnecting or offline. Confirming now revalidates latest plan revision before acting."
+            : "This decision uses expected input revision checking so stale approvals return conflict instead of overwriting newer changes."
+        }
+        confirmLabel={planDecisionConfirm?.decision === "approve" ? "Approve plan" : "Reject plan"}
+        destructive={planDecisionConfirm?.decision === "reject"}
+        onCancel={() => setPlanDecisionConfirm(null)}
+        onConfirm={() => {
+          if (!planDecisionConfirm) return;
+          const target = planDecisionConfirm;
+          setPlanDecisionConfirm(null);
+          if (connectionState !== "connected") {
+            void loadPlans().then(refresh).then(() =>
+              onErr("Revalidated plan revision after reconnection. Review and confirm again before adopting."),
+            );
+            return;
+          }
+          void api(`drishti/incidents/${incidentId}/plans/${target.versionNum}/decision`, {
+            body: {
+              decision: target.decision,
+              notes:
+                target.decision === "approve"
+                  ? "Commander approved revised assignments and routes"
+                  : "Commander rejected proposed revision",
+              expected_input_revision: target.expectedInputRevision,
+            },
+          })
+            .then(async () => {
+              await loadPlans();
+              await refresh();
+            })
+            .catch(async (ex) => {
+              if (ex instanceof ApiError && ex.status === 409) {
+                await loadPlans();
+                await refresh();
+                onErr("Conflict (409): Plan input revision changed while reviewing. Plans refreshed.");
+                return;
+              }
+              onErr(ex instanceof Error ? ex.message : "Plan decision failed");
+            });
+        }}
+      />
     </div>
   );
 }

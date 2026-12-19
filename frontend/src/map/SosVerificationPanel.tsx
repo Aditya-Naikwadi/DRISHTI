@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, formatIST, getAuthToken } from "../client";
+import { MapView } from "./MapView";
+import { isValidWgs84Pair, type LayerId } from "./layerRegistry";
 
 type EvidenceSourceDetail = {
   available: boolean;
@@ -209,12 +211,16 @@ function SosLocationPlot({
 export function SosVerificationPanel({
   incidentId,
   incidentCenter,
+  live = false,
+  syncSeq = 0,
   refresh,
   onSelectIncident,
   onErr,
 }: {
   incidentId: string;
   incidentCenter: { lat: number; lon: number; zoom: number };
+  live?: boolean;
+  syncSeq?: number;
   refresh: () => Promise<void>;
   onSelectIncident?: (incId: string) => Promise<void>;
   onErr: (msg: string) => void;
@@ -244,16 +250,20 @@ export function SosVerificationPanel({
   }, [incidentId, onErr]);
 
   useEffect(() => {
-    let active = true;
     void loadSos();
+  }, [loadSos, syncSeq]);
+
+  useEffect(() => {
+    if (live) return;
+    let active = true;
     const timer = window.setInterval(() => {
-      if (active && document.visibilityState === "visible") void loadSos();
+      if (active && document.visibilityState === "visible" && navigator.onLine) void loadSos();
     }, 5000);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [loadSos]);
+  }, [live, loadSos]);
 
   async function runAction(fn: () => Promise<unknown>) {
     setBusy(true);
@@ -281,6 +291,27 @@ export function SosVerificationPanel({
     data?.urgent_queue[0] ||
     allReports[0] ||
     null;
+
+  const sosExtraLayers = useMemo<Partial<Record<LayerId, GeoJSON.FeatureCollection>>>(() => {
+    const features: GeoJSON.Feature[] = filteredReports
+      .filter((r) => isValidWgs84Pair(r.longitude, r.latitude))
+      .map((r) => ({
+        type: "Feature",
+        id: r.report_id,
+        geometry: { type: "Point", coordinates: [Number(r.longitude), Number(r.latitude)] },
+        properties: {
+          id: r.report_id,
+          title: r.landmark || r.report_id,
+          landmark: r.landmark,
+          status: `${r.verification_label} (${r.urgency})`,
+          danger_reported: r.urgency === "critical" || r.urgency === "high",
+          observed_at: r.observed_at || r.received_at,
+          source: "Multi-source SOS intake",
+          next_action: "Compare evidence sources and confirm review status",
+        },
+      }));
+    return { reports: { type: "FeatureCollection", features } };
+  }, [filteredReports]);
 
   return (
     <div className="space-y-4">
@@ -389,7 +420,22 @@ export function SosVerificationPanel({
 
       <div className="grid lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 space-y-4">
-          <SosLocationPlot reports={filteredReports} selectedId={selected?.report_id || ""} onSelect={setSelectedId} />
+          <MapView
+            viewport={incidentCenter}
+            incidentId={incidentId}
+            role="command"
+            mode="exercise"
+            extraLayers={sosExtraLayers}
+            heightClass="h-[280px]"
+            compact={true}
+            title="SOS verification GIS map"
+            onSelectFeatureUid={(uid) => {
+              const rawId = uid.split(":").slice(1).join(":");
+              if (rawId) setSelectedId(rawId);
+            }}
+            schematicLabel="Exercise schematic (non-geographic)"
+            schematicSlot={<SosLocationPlot reports={filteredReports} selectedId={selected?.report_id || ""} onSelect={setSelectedId} />}
+          />
 
           {selected && (
             <section className="panel space-y-3 text-xs">

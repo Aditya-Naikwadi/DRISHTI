@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, formatIST } from "../client";
+import { ApiError, api, formatIST } from "../client";
+import { ConfirmDialog } from "../shared";
+import type { ConnectionHealth } from "../syncStore";
 
 type SupplySummary = {
   lots: Array<{
@@ -125,11 +127,17 @@ type SolveResult = {
 export function SupplyAllocationPanel({
   incidentId,
   depots,
+  connectionState = "connected",
+  invalidationSeq = 0,
+  readOnlyCustody = false,
   refresh,
   onErr,
 }: {
   incidentId: string;
   depots: Array<{ id: string; name: string }>;
+  connectionState?: ConnectionHealth;
+  invalidationSeq?: number;
+  readOnlyCustody?: boolean;
   refresh: () => Promise<void>;
   onErr: (msg: string) => void;
 }) {
@@ -139,6 +147,11 @@ export function SupplyAllocationPanel({
   const [vehType, setVehType] = useState("truck");
   const [vehPayloadKg, setVehPayloadKg] = useState("1000");
   const [vehCold, setVehCold] = useState(false);
+  const [reserveConfirm, setReserveConfirm] = useState<{ id: string; version: number; preview: string } | null>(null);
+  const [returnTarget, setReturnTarget] = useState<{ id: string; version: number; inTransit: number } | null>(null);
+  const [returnQty, setReturnQty] = useState("1");
+  const [returnCond, setReturnCond] = useState<"usable" | "damaged" | "lost">("usable");
+  const [returnReason, setReturnReason] = useState("Physical cargo returned to depot");
 
   async function loadSummary() {
     try {
@@ -151,7 +164,15 @@ export function SupplyAllocationPanel({
 
   useEffect(() => {
     void loadSummary();
-  }, [incidentId]);
+  }, [incidentId, invalidationSeq]);
+
+  useEffect(() => {
+    if (invalidationSeq > 0) {
+      setReserveConfirm(null);
+      setReturnTarget(null);
+      setSolveResult(null);
+    }
+  }, [invalidationSeq]);
 
   async function runAction(fn: () => Promise<unknown>) {
     onErr("");
@@ -160,6 +181,13 @@ export function SupplyAllocationPanel({
       await loadSummary();
       await refresh();
     } catch (ex) {
+      if (ex instanceof ApiError && ex.status === 409) {
+        setReserveConfirm(null);
+        await loadSummary();
+        await refresh();
+        onErr("Conflict (409): Supply or route version changed on server. Reconciled stock and shipments.");
+        return;
+      }
       onErr(ex instanceof Error ? ex.message : "Action failed");
     }
   }
@@ -330,19 +358,26 @@ export function SupplyAllocationPanel({
                 </div>
               ))}
 
-              {solveResult.proposals.length > 0 && solveResult.policy_approved && (
+              {solveResult.proposals.length > 0 && solveResult.policy_approved && !readOnlyCustody && (
                 <button
                   className="primary text-xs"
                   onClick={() =>
-                    void runAction(() =>
-                      api(`allocations/${solveResult.id}/reserve`, {
-                        body: { version: solveResult.version, rationale: "Operator confirmed reservation from solver proposal" },
-                      }),
-                    )
+                    setReserveConfirm({
+                      id: solveResult.id,
+                      version: solveResult.version,
+                      preview: solveResult.proposals
+                        .map((p) => `${p.depot_name} → ${p.site_name}: reserve ${p.proposed_units} ${p.unit} ${p.item_name}`)
+                        .join(" · "),
+                    })
                   }
                 >
                   Approve &amp; reserve all proposed shipments
                 </button>
+              )}
+              {readOnlyCustody && (
+                <div className="text-slate-600">
+                  Command review mode: reserve, issue, release, and delivery movements execute on the Resources desk.
+                </div>
               )}
             </div>
           )}
@@ -394,7 +429,7 @@ export function SupplyAllocationPanel({
                       <strong>{sh.id}</strong> · Reserved: {sh.reserved_qty} · Issued: {sh.issued_qty} · In transit: {inTransit} · Delivered: {sh.delivered_qty} · <strong>{sh.status}</strong>
                     </span>
                     <div className="flex gap-1">
-                      {sh.status === "reserved" && (
+                      {!readOnlyCustody && sh.status === "reserved" && (
                         <>
                           <button
                             className="primary text-xs"
@@ -422,25 +457,36 @@ export function SupplyAllocationPanel({
                           </button>
                         </>
                       )}
-                      {inTransit > 0 && (
-                        <button
-                          className="primary text-xs"
-                          onClick={() =>
-                            void runAction(() =>
-                              api(`shipments/${sh.id}/confirm-delivery`, {
-                                body: {
-                                  version: sh.version,
-                                  delivered_qty: inTransit,
-                                  receiver_role: "Site coordinator",
-                                  handoff_notes: "Physical receipt confirmed",
-                                  idempotency_key: `del_${sh.id}_${sh.version}`,
-                                },
-                              }),
-                            )
-                          }
-                        >
-                          Confirm delivery ({inTransit})
-                        </button>
+                      {!readOnlyCustody && inTransit > 0 && (
+                        <>
+                          <button
+                            className="primary text-xs"
+                            onClick={() =>
+                              void runAction(() =>
+                                api(`shipments/${sh.id}/confirm-delivery`, {
+                                  body: {
+                                    version: sh.version,
+                                    delivered_qty: inTransit,
+                                    receiver_role: "Site coordinator",
+                                    handoff_notes: "Physical receipt confirmed",
+                                    idempotency_key: `del_${sh.id}_${sh.version}`,
+                                  },
+                                }),
+                              )
+                            }
+                          >
+                            Confirm delivery ({inTransit})
+                          </button>
+                          <button
+                            className="warn text-xs"
+                            onClick={() => {
+                              setReturnQty(String(inTransit));
+                              setReturnTarget({ id: sh.id, version: sh.version, inTransit });
+                            }}
+                          >
+                            Return cargo
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -449,6 +495,89 @@ export function SupplyAllocationPanel({
             </div>
           )}
         </section>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(reserveConfirm)}
+        title="Approve and reserve proposed shipments?"
+        message={
+          connectionState !== "connected"
+            ? "Connection is reconnecting or offline. Confirming now reconciles stock and routes first."
+            : `Reserving commits depot inventory lots and reduces free stock immediately. Effect: ${reserveConfirm?.preview || "proposed shipments"}`
+        }
+        confirmLabel="Confirm reservation"
+        onCancel={() => setReserveConfirm(null)}
+        onConfirm={() => {
+          if (!reserveConfirm) return;
+          const target = reserveConfirm;
+          setReserveConfirm(null);
+          if (connectionState !== "connected") {
+            void loadSummary().then(refresh).then(() =>
+              onErr("Reconciled stock and routes after reconnection. Re-run solver or confirm again."),
+            );
+            return;
+          }
+          void runAction(() =>
+            api(`allocations/${target.id}/reserve`, {
+              body: { version: target.version, rationale: "Operator confirmed reservation from solver proposal" },
+            }),
+          );
+        }}
+      />
+
+      {returnTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Record returned in-transit cargo"
+        >
+          <form
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const target = returnTarget;
+              setReturnTarget(null);
+              void runAction(() =>
+                api(`shipments/${target.id}/return`, {
+                  body: {
+                    version: target.version,
+                    returned_qty: Math.max(1, Math.min(target.inTransit, Number(returnQty) || 1)),
+                    condition: returnCond,
+                    handoff_verified: true,
+                    reason: returnReason.trim() || "Cargo returned to depot",
+                    transaction_uid: `ret_${target.id}_${target.version}_${Date.now()}`,
+                  },
+                }),
+              );
+            }}
+          >
+            <h3 className="m-0">Return in-transit cargo ({returnTarget.id})</h3>
+            <p className="text-xs text-slate-600 m-0">
+              In transit: {returnTarget.inTransit} unit(s). Usable returns restore free stock; damaged/lost are quarantined without deleting custody history.
+            </p>
+            <label className="text-xs">
+              Returned quantity (max {returnTarget.inTransit})
+              <input type="number" min={1} max={returnTarget.inTransit} value={returnQty} onChange={(e) => setReturnQty(e.target.value)} />
+            </label>
+            <label className="text-xs">
+              Physical condition
+              <select value={returnCond} onChange={(e) => setReturnCond(e.target.value as typeof returnCond)}>
+                <option value="usable">Usable (restore stock)</option>
+                <option value="damaged">Damaged (quarantine)</option>
+                <option value="lost">Lost in transit</option>
+              </select>
+            </label>
+            <label className="text-xs">
+              Handoff verification note
+              <input required value={returnReason} onChange={(e) => setReturnReason(e.target.value)} />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setReturnTarget(null)}>Cancel</button>
+              <button type="submit" className="warn">Confirm physical return</button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

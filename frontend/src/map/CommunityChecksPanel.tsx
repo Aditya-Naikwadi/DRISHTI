@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import * as maplibregl from "maplibre-gl";
-import "maplibre-gl/dist/maplibre-gl.css";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, formatIST } from "../client";
+import { MapView } from "./MapView";
+import { isValidWgs84Pair, type LayerId } from "./layerRegistry";
+import { describeOverlookedExplanation } from "../command/commandLogic";
 
 export type CommunityItem = {
   id?: string;
@@ -219,6 +220,8 @@ function LocalSpatialPlot({
 export function CommunityChecksPanel({
   incidentId,
   incidentCenter,
+  live = false,
+  syncSeq = 0,
   refresh,
   onSelectIncident,
   onErr,
@@ -226,6 +229,8 @@ export function CommunityChecksPanel({
   incidentId: string;
   incidentCenter: { lat: number; lon: number; zoom: number };
   layers?: Record<string, GeoJSON.FeatureCollection>;
+  live?: boolean;
+  syncSeq?: number;
   refresh: () => Promise<void>;
   onSelectIncident?: (incId: string) => Promise<void>;
   onErr: (msg: string) => void;
@@ -235,17 +240,20 @@ export function CommunityChecksPanel({
   const [stateFilter, setStateFilter] = useState<string>("");
   const [sortBy, setSortBy] = useState<"name" | "state" | "flood" | "pop">("state");
   const [sortAsc, setSortAsc] = useState(true);
-  const [useOsmMap, setUseOsmMap] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const [uploadType, setUploadType] = useState<"flood_raster" | "settlements_geojson" | "sos_reports" | "team_observations" | "comms_status" | "evacuations">("settlements_geojson");
   const [uploadObsAt, setUploadObsAt] = useState("2026-07-20T03:00:00Z");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadStatus, setUploadStatus] = useState("");
-
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<maplibregl.Map | null>(null);
-  const readyRef = useRef(false);
+  const [localNotes, setLocalNotes] = useState<Record<string, { note: string; checkedAt: string }>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("drishti.coverage.notes.v1") || "{}") as Record<string, { note: string; checkedAt: string }>;
+    } catch {
+      return {};
+    }
+  });
+  const [noteDraft, setNoteDraft] = useState("");
 
   const loadCommunities = useCallback(async () => {
     try {
@@ -258,62 +266,80 @@ export function CommunityChecksPanel({
   }, [incidentId, stateFilter, onErr]);
 
   useEffect(() => {
-    let active = true;
     void loadCommunities();
+  }, [loadCommunities, syncSeq]);
+
+  useEffect(() => {
+    if (live) return;
+    let active = true;
     const timer = window.setInterval(() => {
-      if (active && document.visibilityState === "visible") void loadCommunities();
+      if (active && document.visibilityState === "visible" && navigator.onLine) void loadCommunities();
     }, 5000);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [loadCommunities]);
+  }, [live, loadCommunities]);
 
-  useEffect(() => {
-    if (!useOsmMap || !mapContainerRef.current || mapRef.current) return;
-    const map = new maplibregl.Map({
-      container: mapContainerRef.current,
-      center: [incidentCenter.lon, incidentCenter.lat],
-      zoom: 12,
-      style: {
-        version: 8,
-        sources: {
-          osm: {
-            type: "raster",
-            tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-            tileSize: 256,
-            attribution: "&copy; OpenStreetMap contributors",
-          },
-        },
-        layers: [{ id: "osm-base", type: "raster", source: "osm" }],
-      },
-    });
-    map.addControl(new maplibregl.NavigationControl(), "top-right");
-    map.on("load", () => {
-      readyRef.current = true;
-      map.addSource("ov-polys", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-      map.addLayer({ id: "ov-polys-fill", type: "fill", source: "ov-polys", paint: { "fill-color": ["get", "hex"], "fill-opacity": 0.45 } });
-      map.addLayer({ id: "ov-polys-line", type: "line", source: "ov-polys", paint: { "line-color": ["get", "hex"], "line-width": 2 } });
-    });
-    mapRef.current = map;
-    return () => {
-      map.remove();
-      mapRef.current = null;
-      readyRef.current = false;
-    };
-  }, [useOsmMap, incidentCenter.lat, incidentCenter.lon]);
+  const communityExtraLayers = useMemo<Partial<Record<LayerId, GeoJSON.FeatureCollection>>>(() => {
+    const communityFeatures: GeoJSON.Feature[] = [];
+    for (const c of data?.communities || []) {
+      const k = keyOf(c);
+      const isEastCampExercise =
+        Boolean(c.is_demo) ||
+        c.data_mode === "exercise" ||
+        c.name.toLowerCase().includes("east camp");
+      // Keep East camp & unverified exercise markers off the real geographic map unless separately georeferenced live data
+      if (isEastCampExercise) continue;
 
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!useOsmMap || !map || !readyRef.current || !data) return;
-    const feats: GeoJSON.Feature[] = [];
-    for (const c of data.communities) {
       if (c.geometry) {
-        feats.push({ type: "Feature", geometry: c.geometry, properties: { key: keyOf(c), hex: COLOR_HEX[c.color_indicator] || "#64748b" } });
+        communityFeatures.push({
+          type: "Feature",
+          id: k,
+          geometry: c.geometry,
+          properties: {
+            id: k,
+            name: c.name,
+            kind: "shelter",
+            status: c.state_label,
+            source: c.source_name || "Community registry",
+            observed_at: c.last_reporting_ist || null,
+            next_action: c.next_action || c.next_verification_step || "Review",
+          },
+        });
+      } else if (isValidWgs84Pair(c.longitude, c.latitude) && !c.representative_point) {
+        communityFeatures.push({
+          type: "Feature",
+          id: k,
+          geometry: { type: "Point", coordinates: [Number(c.longitude), Number(c.latitude)] },
+          properties: {
+            id: k,
+            name: c.name,
+            kind: "shelter",
+            status: c.state_label,
+            source: c.source_name || "Community point",
+            observed_at: c.last_reporting_ist || null,
+            next_action: c.next_action || c.next_verification_step || "Review",
+          },
+        });
       }
     }
-    (map.getSource("ov-polys") as maplibregl.GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: feats });
-  }, [data, useOsmMap]);
+    const hazardFeatures: GeoJSON.Feature[] = (data?.hazards || []).map((h) => ({
+      type: "Feature",
+      id: h.id,
+      geometry: h.geometry,
+      properties: {
+        id: h.id,
+        hazard_type: "flood",
+        review_status: "reviewed",
+        source_type: "flood_observation",
+      },
+    }));
+    return {
+      operations: { type: "FeatureCollection", features: communityFeatures },
+      hazards_verified: { type: "FeatureCollection", features: hazardFeatures },
+    };
+  }, [data?.communities, data?.hazards]);
 
   const sorted = useMemo(() => {
     const list = [...(data?.communities || [])];
@@ -377,9 +403,6 @@ export function CommunityChecksPanel({
             >
               Load Kolhapur Offline Replay
             </button>
-            <button type="button" onClick={() => setUseOsmMap((v) => !v)}>
-              {useOsmMap ? "Use Offline SVG Plot" : "Enable Online OSM Basemap"}
-            </button>
           </div>
         </div>
 
@@ -422,19 +445,29 @@ export function CommunityChecksPanel({
           <span className={`px-2 py-0.5 rounded ${BADGE_CLASS.slate}`}>Below threshold (never safe)</span>
         </div>
 
-        {useOsmMap ? (
-          <div className="relative rounded-xl overflow-hidden border border-slate-200">
-            <div ref={mapContainerRef} className="w-full h-[290px]" />
-          </div>
-        ) : (
-          <LocalSpatialPlot
-            communities={data?.communities || []}
-            hazards={data?.hazards || []}
-            rasterBbox={data?.raster_layer?.bbox_geojson || null}
-            selectedKey={selected ? keyOf(selected) : ""}
-            onSelect={setSelectedKey}
-          />
-        )}
+        <MapView
+          viewport={incidentCenter}
+          incidentId={incidentId}
+          role="command"
+          mode={isOverlooked ? "replay" : "exercise"}
+          extraLayers={communityExtraLayers}
+          heightClass="h-[320px]"
+          title="Overlooked communities GIS map"
+          onSelectFeatureUid={(uid) => {
+            const rawKey = uid.split(":").slice(1).join(":");
+            if (rawKey) setSelectedKey(rawKey);
+          }}
+          schematicLabel="Exercise schematic (non-geographic)"
+          schematicSlot={
+            <LocalSpatialPlot
+              communities={data?.communities || []}
+              hazards={data?.hazards || []}
+              rasterBbox={data?.raster_layer?.bbox_geojson || null}
+              selectedKey={selected ? keyOf(selected) : ""}
+              onSelect={setSelectedKey}
+            />
+          }
+        />
 
         {selected && (
           <div className="bg-amber-50/60 border border-amber-300 rounded-xl p-4 text-xs space-y-2">
@@ -452,10 +485,34 @@ export function CommunityChecksPanel({
               {selected.card_text || selected.why_flagged}
             </div>
 
+            {(() => {
+              const feedHealthy = typeof navigator === "undefined" ? true : navigator.onLine;
+              const exp = describeOverlookedExplanation({
+                state: selected.state,
+                reportingState: selected.reporting_state,
+                commsState: selected.comms_state || selected.comms_status,
+                evacuationState: selected.evacuation_state,
+                sosCount: selected.sos_count,
+                feedConnected: feedHealthy,
+              });
+              return (
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong>Reporting &amp; coverage interpretation: {exp.coverageBadge}</strong>
+                    {selected.name.toLowerCase().includes("east camp") && (
+                      <span className="chip">Exercise example kept off live geographic map</span>
+                    )}
+                  </div>
+                  <p className="text-slate-700 m-0">{exp.explanation}</p>
+                </div>
+              );
+            })()}
+
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 bg-white rounded-lg p-3 border border-slate-200">
               <div>
-                <div className="text-slate-500">Settlement population</div>
+                <div className="text-slate-500">Settlement population (Total only)</div>
                 <strong>{selected.population_label || selected.population_note || `${selected.population_total ?? selected.population_estimate ?? "Unknown"}`}</strong>
+                <div className="text-[11px] text-slate-500">Source: {selected.source_name || "Unspecified source"} · Never a casualty estimate</div>
               </div>
               <div>
                 <div className="text-slate-500">People trapped</div>
@@ -466,8 +523,9 @@ export function CommunityChecksPanel({
                 <strong>{selected.evacuation_status_display || selected.evacuation_state || "Unknown"}</strong>
               </div>
               <div>
-                <div className="text-slate-500">Next step</div>
+                <div className="text-slate-500">Verification workflow &amp; target</div>
                 <strong>{selected.next_action || selected.next_verification_step || "Review"}</strong>
+                <div className="text-[11px] text-slate-500">Check applies only to {selected.name}</div>
               </div>
             </div>
 
@@ -613,6 +671,46 @@ export function CommunityChecksPanel({
                 </button>
               </div>
             )}
+
+            {/* Local Unsent Checklist / Verification Note (fallback or personal tracking per community) */}
+            <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong>Local field checklist note · Unsent ({selected.name})</strong>
+                {localNotes[keyOf(selected)] && (
+                  <span className="chip">Saved locally {formatIST(localNotes[keyOf(selected)].checkedAt)}</span>
+                )}
+              </div>
+              {localNotes[keyOf(selected)] && (
+                <div className="text-slate-700 bg-slate-50 rounded p-2 border border-slate-200">
+                  {localNotes[keyOf(selected)].note}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <input
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  placeholder="Add local contact verification note (kept unsent in browser)…"
+                  className="flex-1 min-w-[200px]"
+                />
+                <button
+                  type="button"
+                  className="min-h-[40px] px-3 text-xs"
+                  disabled={!noteDraft.trim()}
+                  onClick={() => {
+                    const k = keyOf(selected);
+                    const next = {
+                      ...localNotes,
+                      [k]: { note: noteDraft.trim(), checkedAt: new Date().toISOString() },
+                    };
+                    setLocalNotes(next);
+                    localStorage.setItem("drishti.coverage.notes.v1", JSON.stringify(next));
+                    setNoteDraft("");
+                  }}
+                >
+                  Save local note (unsent)
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </section>

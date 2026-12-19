@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigation, ShieldCheck, AlertOctagon } from "lucide-react";
-import { api, formatIST } from "../client";
+import { ApiError, api, formatIST } from "../client";
+import { ConfirmDialog } from "../shared";
+import type { ConnectionHealth } from "../syncStore";
 
 type PlanOption = {
   id: string;
@@ -43,12 +45,16 @@ export function RouteComparisonPanel({
   incidentId,
   centerLat,
   centerLon,
+  connectionState = "connected",
+  invalidationSeq = 0,
   onChanged,
   onErr,
 }: {
   incidentId: string;
   centerLat?: number | null;
   centerLon?: number | null;
+  connectionState?: ConnectionHealth;
+  invalidationSeq?: number;
   onChanged: () => Promise<void>;
   onErr: (msg: string) => void;
 }) {
@@ -66,6 +72,7 @@ export function RouteComparisonPanel({
   const [vEdge, setVEdge] = useState("");
   const [vStatus, setVStatus] = useState<"passable" | "closed" | "flooded">("passable");
   const [vNotes, setVNotes] = useState("");
+  const [approveTarget, setApproveTarget] = useState<{ id: string; versionNum: number; name: string } | null>(null);
 
   const loadMetrics = useCallback(async () => {
     const res = await api<{ route_metrics: Record<string, unknown> }>(`incidents/${encodeURIComponent(incidentId)}/route-metrics`);
@@ -74,7 +81,14 @@ export function RouteComparisonPanel({
 
   useEffect(() => {
     void loadMetrics().catch(() => {});
-  }, [loadMetrics]);
+  }, [loadMetrics, invalidationSeq]);
+
+  useEffect(() => {
+    if (invalidationSeq > 0) {
+      setApproveTarget(null);
+      setPlan(null);
+    }
+  }, [invalidationSeq]);
 
   async function runPlan(e: React.FormEvent) {
     e.preventDefault();
@@ -211,9 +225,11 @@ export function RouteComparisonPanel({
                 <button
                   className="primary text-xs inline-flex items-center gap-1"
                   onClick={() =>
-                    void api(`routes/${opt.route.id}/approve`, {
-                      body: { version_num: opt.route.version_num, rationale: "Approved from route comparison panel" },
-                    }).then(onChanged).catch((ex) => onErr(ex instanceof Error ? ex.message : "Approval failed"))
+                    setApproveTarget({
+                      id: opt.route.id!,
+                      versionNum: opt.route.version_num!,
+                      name: opt.name,
+                    })
                   }
                 >
                   <ShieldCheck size={12} /> Approve route v{opt.route.version_num}
@@ -271,6 +287,43 @@ export function RouteComparisonPanel({
         </label>
         <button>Record road inspection</button>
       </form>
+
+      <ConfirmDialog
+        open={Boolean(approveTarget)}
+        title={approveTarget ? `Approve route v${approveTarget.versionNum} (${approveTarget.name})?` : ""}
+        message={
+          connectionState !== "connected"
+            ? "Connection is reconnecting or offline. Confirming now revalidates state before adopting any route."
+            : "Approving adopts this path for the recorded vehicle and time window. Unverified segments remain excluded and safety is never promised."
+        }
+        confirmLabel="Approve route"
+        onCancel={() => setApproveTarget(null)}
+        onConfirm={() => {
+          if (!approveTarget) return;
+          const target = approveTarget;
+          setApproveTarget(null);
+          if (connectionState !== "connected") {
+            void onChanged().then(() =>
+              onErr("Revalidated route and road observations after reconnection. Recompute or confirm before approving."),
+            );
+            return;
+          }
+          void api(`routes/${target.id}/approve`, {
+            body: { version_num: target.versionNum, rationale: "Approved from route comparison panel" },
+          })
+            .then(onChanged)
+            .catch(async (ex) => {
+              if (ex instanceof ApiError && ex.status === 409) {
+                setPlan(null);
+                await loadMetrics();
+                await onChanged();
+                onErr("Conflict (409): Route invalidated or superseded by newer road closure. Comparison cleared.");
+                return;
+              }
+              onErr(ex instanceof Error ? ex.message : "Approval failed");
+            });
+        }}
+      />
     </section>
   );
 }
