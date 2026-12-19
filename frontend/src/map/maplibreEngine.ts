@@ -2,6 +2,10 @@ import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { LAYER_REGISTRY, type LayerId, type LayerToggles } from "./layerRegistry";
 
+if (typeof maplibregl.setWorkerUrl === "function") {
+  maplibregl.setWorkerUrl("/assets/maplibre-gl-worker.mjs");
+}
+
 export type { maplibregl };
 export const maplibreApi = maplibregl;
 

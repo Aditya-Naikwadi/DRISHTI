@@ -2568,6 +2568,10 @@ def pwa_service_worker():
     )
 
 
+import mimetypes
+
+mimetypes.add_type("application/javascript", ".mjs")
+
 icons_dir = dist / "icons" if (dist / "icons").is_dir() else store.ROOT / "frontend" / "public" / "icons"
 app.mount("/icons", StaticFiles(directory=icons_dir, check_dir=False), name="icons")
 app.mount(
