@@ -1069,6 +1069,8 @@ const TAB_FROM_HASH: Record<string, CommandTab> = {
   plan_changes: "plan_changes",
   "sos-verification": "sos_verification",
   sos_verification: "sos_verification",
+  "guided-exercise": "ps24_exercise",
+  ps24_exercise: "ps24_exercise",
 };
 
 const TAB_TO_HASH: Record<CommandTab, string> = {
@@ -1089,6 +1091,7 @@ const TAB_TO_HASH: Record<CommandTab, string> = {
   community_checks: "community-checks",
   plan_changes: "plan-changes",
   sos_verification: "sos-verification",
+  ps24_exercise: "guided-exercise",
 };
 
 function parseLocation(): { area: Area; subView: string; tab: CommandTab } {

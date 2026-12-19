@@ -562,6 +562,7 @@ def invalidate_dependent_routes(
     affected_mission_ids = []
     affected_assignments = []
     released_reservations = []
+    held_reservations = []
     pt_geom = {"type": "Point", "coordinates": [longitude, latitude]} if (latitude is not None and longitude is not None) else None
 
     for rv in valid_routes:
@@ -647,43 +648,35 @@ def invalidate_dependent_routes(
                         payload={"status": "held"},
                     )
 
+        # PS24 safeguard: never auto-release pending reservations or return stock on road closure.
+        # Retain existing commitments as 'reserved' and flag affected lines as unavailable for dispatch
+        # until an authorized Resources officer explicitly approves a replacement or release.
         res_rows = q(
             "SELECT * FROM reservations WHERE route_version_id=%s AND status='reserved'",
             (rv["id"],),
         ).fetchall()
         for res in res_rows:
-            rv_next = int(res["version"]) + 1
-            q(
-                "UPDATE reservations SET status='released', released_at=%s, version=%s WHERE id=%s",
-                (now, rv_next, res["id"]),
+            held_reservations.append(res["id"])
+            store.record_audit(
+                q,
+                actor_user_id=actor_id,
+                actor_role=actor_role,
+                incident_id=res["incident_id"],
+                action="reservation.flagged_unavailable",
+                entity_type="reservation",
+                entity_id=res["id"],
+                rationale=f"Route invalidated; pending reservation retained for human review: {reason}",
+                details={"route_version_id": rv["id"], "edge_id": edge_id, "auto_released": False},
             )
-            q(
-                "UPDATE inventories SET reserved_qty = CASE WHEN reserved_qty >= %s THEN reserved_qty - %s ELSE 0 END, version = version + 1 WHERE id=%s",
-                (res["quantity"], res["quantity"], res["inventory_id"]),
-            )
-            q(
-                """INSERT INTO stock_movements (id, inventory_id, reservation_id, movement_type, quantity_delta, reason, actor_id, created_at)
-                   VALUES (%s, %s, %s, 'release', %s, %s, %s, %s)""",
-                (store.new_id("mov"), res["inventory_id"], res["id"], res["quantity"], f"Route invalidated: {reason}", actor_id, now),
-            )
-            q(
-                "UPDATE resource_requests SET status='blocked', version=version+1 WHERE id=%s",
-                (res["request_id"],),
-            )
-            released_reservations.append(res["id"])
             store.publish_outbox(
                 q,
-                event_type="reservation.released",
+                event_type="reservation.flagged_unavailable",
                 scope_type="incident",
                 scope_id=res["incident_id"],
                 entity_type="reservation",
                 entity_id=res["id"],
-                entity_version=rv_next,
-                payload={"reason": reason, "request_id": res["request_id"]},
-            )
-            q(
-                "UPDATE shipments SET status='released', handoff_notes=%s, updated_at=%s, version=version+1 WHERE reservation_id=%s AND status IN ('reserved','held') AND issued_qty=0",
-                (f"Route invalidated: {reason}", now, res["id"]),
+                entity_version=int(res["version"]),
+                payload={"reason": reason, "request_id": res["request_id"], "unavailable_for_dispatch": True},
             )
 
     # Also hold active/issued shipments whose direct edge path intersects the closed edge (never auto-returning issued stock)
@@ -719,6 +712,7 @@ def invalidate_dependent_routes(
         "held_missions": affected_mission_ids,
         "held_assignments": affected_assignments,
         "released_reservations": released_reservations,
+        "held_reservations": held_reservations,
         "held_shipments": held_shipments,
     }
 

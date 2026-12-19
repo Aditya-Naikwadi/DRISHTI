@@ -40,6 +40,7 @@ import { CommunityChecksPanel } from "./map/CommunityChecksPanel";
 import { EvaluationDashboardPanel } from "./map/EvaluationDashboardPanel";
 import { PlanChangesPanel } from "./map/PlanChangesPanel";
 import { SosVerificationPanel } from "./map/SosVerificationPanel";
+import { GuidedExercisePanel } from "./map/GuidedExercisePanel";
 import {
   ConfirmDialog,
   DetailSheet,
@@ -68,7 +69,8 @@ export type CommandTab =
   | "performance"
   | "community_checks"
   | "plan_changes"
-  | "sos_verification";
+  | "sos_verification"
+  | "ps24_exercise";
 type RefreshFn = () => Promise<void>;
 
 export function IncidentOnboarding({
@@ -458,6 +460,7 @@ export function CommandDesk({
     { id: "performance", label: "Performance" },
     { id: "plan_changes", label: "Plan Changes" },
     { id: "sos_verification", label: "SOS Verification" },
+    { id: "ps24_exercise", label: "Guided Exercise (PS24)" },
   ];
 
   const operationsFormsSlot = (
@@ -978,6 +981,8 @@ export function CommandDesk({
           onSelectIncident={onSelectIncident}
           onErr={onErr}
         />
+      ) : cmdTab === "ps24_exercise" ? (
+        <GuidedExercisePanel role={userRole} sources={sources} />
       ) : (
         <CommandOverviewView
           state={state}
@@ -1141,7 +1146,7 @@ export function RescueDesk({
   const [obsEdge, setObsEdge] = useState("");
   const [obsNotes, setObsNotes] = useState("");
   const [obsStatus, setObsStatus] = useState<"obstructed" | "closed" | "flooded" | "passable">("obstructed");
-  const [rescueTab, setRescueTab] = useState<"overview" | "tasks" | "route" | "readiness">("overview");
+  const [rescueTab, setRescueTab] = useState<"overview" | "tasks" | "route" | "readiness" | "exercise">("overview");
   const [rescueSheetOpen, setRescueSheetOpen] = useState(false);
   const [declineTarget, setDeclineTarget] = useState<{ id: string; version: number } | null>(null);
 
@@ -1259,6 +1264,7 @@ export function RescueDesk({
             ["tasks", `Assignments (${state.assignments.length})`],
             ["route", "Route & Road Updates"],
             ["readiness", `Readiness & History (${state.teams.length})`],
+            ["exercise", "Guided Exercise (PS24)"],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -1279,6 +1285,8 @@ export function RescueDesk({
           Navigation and completion disabled for held assignments: invalidated route paths are excluded from the operational map.
         </div>
       )}
+
+      {rescueTab === "exercise" && <GuidedExercisePanel role={userRole} />}
 
       {(rescueTab === "overview" || rescueTab === "tasks" || rescueTab === "route") && (
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
@@ -1601,7 +1609,7 @@ export function ResourcesDesk({
     blocked_requests: Array<{ site_name: string; item_name: string; reason: string }>;
   } | null>(null);
   const [releaseTarget, setReleaseTarget] = useState<{ id: string; version: number } | null>(null);
-  const [resTab, setResTab] = useState<"overview" | "stock" | "requests" | "allocation" | "delivery">("overview");
+  const [resTab, setResTab] = useState<"overview" | "stock" | "requests" | "allocation" | "delivery" | "exercise">("overview");
   const [stockConfirm, setStockConfirm] = useState<{
     kind: "reserve" | "issue" | "deliver";
     title: string;
@@ -1708,6 +1716,7 @@ export function ResourcesDesk({
             ["requests", `Requests & Shortages (${unmetLines.length})`],
             ["allocation", "Fair Allocation"],
             ["delivery", `Custody & Delivery (${state.reservations.length})`],
+            ["exercise", "Guided Exercise (PS24)"],
           ] as const
         ).map(([k, lbl]) => (
           <button
@@ -1722,6 +1731,8 @@ export function ResourcesDesk({
           </button>
         ))}
       </div>
+
+      {resTab === "exercise" && <GuidedExercisePanel role={userRole} />}
 
       {(resTab === "overview" || resTab === "stock" || resTab === "requests" || resTab === "delivery") && (
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">

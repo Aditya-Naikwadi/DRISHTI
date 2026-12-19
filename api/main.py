@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from . import allocation, auth, drishti_routes, eval_routes, geo, gis_routes, logic, ml, planner, routing, store, supply_routes, triage, triage_routes, worker
+from . import allocation, auth, drishti_routes, eval_routes, geo, gis_routes, guided_routes, logic, ml, planner, routing, store, supply_routes, triage, triage_routes, worker
 from .overlooked import routes as overlooked_routes
 from .sos_verify import routes as sos_verify_routes, service as sos_verify_service
 from .providers import imd, osm, sentinel
@@ -115,6 +115,7 @@ app.include_router(eval_routes.router)
 app.include_router(drishti_routes.router)
 app.include_router(overlooked_routes.router)
 app.include_router(sos_verify_routes.router)
+app.include_router(guided_routes.router)
 
 
 def _client_ip(request: Request) -> str:
@@ -1831,12 +1832,15 @@ def record_road_observation(body: RoadObservationIn, user=Depends(auth.require_r
     geo.validate_coords(body.latitude, body.longitude)
     if body.status == "passable" and body.confidence == "confirmed" and user["role"] not in ("admin", "command"):
         raise HTTPException(403, "Authorized command/admin inspection required to confirm reopening.")
+    effective_confidence = body.confidence
+    if body.status in ("closed", "flooded", "obstructed") and body.confidence == "confirmed" and user["role"] not in ("admin", "command"):
+        effective_confidence = "reported"
     now = store.utcnow_iso()
     oid = store.new_id("robs")
     with store.connect(True) as q:
         if body.incident_id:
             auth.check_incident_access(q, user, body.incident_id)
-        verified_by = user["id"] if body.confidence == "confirmed" and user["role"] in ("admin", "command") else None
+        verified_by = user["id"] if effective_confidence == "confirmed" and user["role"] in ("admin", "command") else None
         verified_at = now if verified_by else None
         if body.latitude is not None and body.longitude is not None:
             q(
@@ -1845,7 +1849,7 @@ def record_road_observation(body: RoadObservationIn, user=Depends(auth.require_r
                     observed_at, expires_at, notes, reported_by, verified_by, verified_at, version)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326), %s, %s, %s, %s, %s, %s, 1)""",
                 (
-                    oid, body.edge_id, body.incident_id, body.status, body.confidence, body.vehicle_limit,
+                    oid, body.edge_id, body.incident_id, body.status, effective_confidence, body.vehicle_limit,
                     body.latitude, body.longitude, body.longitude, body.latitude,
                     body.observed_at, body.expires_at, body.notes, user["id"], verified_by, verified_at,
                 ),
@@ -1857,7 +1861,7 @@ def record_road_observation(body: RoadObservationIn, user=Depends(auth.require_r
                     observed_at, expires_at, notes, reported_by, verified_by, verified_at, version)
                    VALUES (%s, %s, %s, %s, %s, %s, NULL, NULL, NULL, %s, %s, %s, %s, %s, %s, 1)""",
                 (
-                    oid, body.edge_id, body.incident_id, body.status, body.confidence, body.vehicle_limit,
+                    oid, body.edge_id, body.incident_id, body.status, effective_confidence, body.vehicle_limit,
                     body.observed_at, body.expires_at, body.notes, user["id"], verified_by, verified_at,
                 ),
             )
@@ -1866,14 +1870,14 @@ def record_road_observation(body: RoadObservationIn, user=Depends(auth.require_r
             actor_user_id=user["id"],
             actor_role=user["role"],
             incident_id=body.incident_id,
-            action="road.status_changed",
+            action="road.status_changed" if effective_confidence == "confirmed" else "road.report_pending",
             entity_type="road_observation",
             entity_id=oid,
             rationale=body.notes,
-            details={"edge_id": body.edge_id, "status": body.status, "confidence": body.confidence},
+            details={"edge_id": body.edge_id, "status": body.status, "confidence": effective_confidence, "requested_confidence": body.confidence},
         )
-        invalidation = {"invalidated_routes": [], "held_missions": [], "held_assignments": [], "released_reservations": []}
-        if body.edge_id and body.status in ("closed", "flooded", "obstructed", "inspection_required"):
+        invalidation = {"invalidated_routes": [], "held_missions": [], "held_assignments": [], "released_reservations": [], "held_reservations": [], "held_shipments": []}
+        if body.edge_id and body.status in ("closed", "flooded", "obstructed", "inspection_required") and effective_confidence == "confirmed":
             invalidation = routing.invalidate_dependent_routes(
                 q,
                 edge_id=body.edge_id,
@@ -1897,18 +1901,24 @@ def record_road_observation(body: RoadObservationIn, user=Depends(auth.require_r
             q,
             [
                 {
-                    "event_type": "road.status_changed",
+                    "event_type": "road.status_changed" if effective_confidence == "confirmed" else "road.report_pending",
                     "scope_type": "incident" if body.incident_id else "staff",
                     "scope_id": body.incident_id or "all",
                     "entity_type": "road_observation",
                     "entity_id": oid,
                     "entity_version": 1,
-                    "payload": {"edge_id": body.edge_id, "status": body.status},
+                    "payload": {"edge_id": body.edge_id, "status": body.status, "confidence": effective_confidence},
                 }
             ],
         )
     HUB.notify(events)
-    return {"id": oid, "status": body.status, "invalidation": invalidation}
+    return {
+        "id": oid,
+        "status": body.status,
+        "confidence": effective_confidence,
+        "pending_confirmation": effective_confidence != "confirmed" and body.status in ("closed", "flooded", "obstructed"),
+        "invalidation": invalidation,
+    }
 
 
 # --- Sites, Depots, Inventories, Requests & Atomic Reservations ---
@@ -2231,6 +2241,16 @@ def sources_status(user=Depends(auth.current_user)):
         ).fetchall()
         jobs = q("SELECT job_key, provider, status, attempts, next_run_at, last_error, updated_at FROM worker_jobs ORDER BY job_key").fetchall()
         model_info = ml.get_model_status(q)
+        sachet_rows = []
+        try:
+            sachet_rows = [
+                dict(r)
+                for r in q(
+                    "SELECT id, identifier, sender, msg_type, status, sent_at, expires_at, references_text, area_desc, original_headline, is_exercise, received_at FROM sachet_alerts WHERE is_exercise=FALSE ORDER BY received_at DESC LIMIT 20"
+                ).fetchall()
+            ]
+        except Exception:
+            sachet_rows = []
 
     now_iso = store.utcnow_iso()
     by_provider = {}
@@ -2249,24 +2269,65 @@ def sources_status(user=Depends(auth.current_user)):
                 "coverage_bbox": json.loads(o["coverage_bbox"]) if o["coverage_bbox"] else None,
                 "payload": json.loads(o["payload_json"] or "{}"),
                 "error_message": o["error_message"],
+                "quality": o.get("quality_flag") or "unspecified",
             }
 
     def status_for(name: str, enabled_env: str, cred_env: str | None = None):
         if name in by_provider:
             return by_provider[name]
         if enabled_env and cfg.get(enabled_env, "false").lower() != "true":
-            return {"status": "Not configured", "reason": f"{enabled_env} is disabled"}
+            return {"status": "Not configured", "reason": f"{enabled_env} is disabled", "live_state": "source_unavailable"}
         if cred_env and not cfg.get(cred_env, "").strip():
-            return {"status": "Not configured", "reason": f"{cred_env} missing"}
-        return {"status": "Waiting for data"}
+            return {"status": "Not configured", "reason": f"{cred_env} missing", "live_state": "source_unavailable"}
+        return {"status": "Waiting for data", "live_state": "source_unavailable"}
+
+    if sachet_rows:
+        from .providers import sachet as sachet_mod
+
+        rec = sachet_mod.reconcile_active_alerts(sachet_rows, now_iso=now_iso, area_filter="thane")
+        if rec["active"]:
+            sachet_state = "ok"
+            sachet_reason = f"{len(rec['active'])} active alert(s) covering Thane/Maharashtra."
+        elif rec["outside_coverage"]:
+            sachet_state = "outside_coverage"
+            sachet_reason = f"{len(rec['outside_coverage'])} alert(s) received outside Thane coverage."
+        elif rec["expired"]:
+            sachet_state = "stale"
+            sachet_reason = "Latest SACHET alert(s) expired."
+        else:
+            sachet_state = "no_active_alert"
+            sachet_reason = "No active SACHET alerts (cancelled or none issued)."
+        sachet_info = {
+            "status": sachet_state,
+            "live_state": sachet_state,
+            "origin": cfg.get("SACHET_FEED_URL") or sachet_mod.SACHET_CAP_FEED_URL,
+            "observed_at": str(sachet_rows[0]["sent_at"]) if sachet_rows[0].get("sent_at") else None,
+            "fetched_at": str(sachet_rows[0]["received_at"]),
+            "valid_until": str(sachet_rows[0]["expires_at"]) if sachet_rows[0].get("expires_at") else None,
+            "coverage": "Maharashtra (Thane/Kalyan-Titwala)",
+            "active_count": len(rec["active"]),
+            "cancelled_count": len(rec["cancelled"]),
+            "reason": sachet_reason,
+        }
+    else:
+        sachet_enabled = cfg.get("SACHET_ENABLED", "false").lower() == "true"
+        sachet_info = {
+            "status": "source_unavailable" if not sachet_enabled else "no_active_alert",
+            "live_state": "source_unavailable" if not sachet_enabled else "no_active_alert",
+            "origin": cfg.get("SACHET_FEED_URL") or "https://sachet.ndma.gov.in/CapFeed",
+            "coverage": "Maharashtra (Thane/Kalyan-Titwala)",
+            "reason": "SACHET live RSS/CAP connector disabled or awaiting valid XML feed URL." if not sachet_enabled else "No active SACHET alert ingested.",
+        }
 
     return {
         "providers": {
+            "sachet": sachet_info,
             "imd": status_for("imd", "IMD_ENABLED", "IMD_HEADER_VALUE"),
             "open_meteo": status_for("open_meteo", "OPEN_METEO_ENABLED"),
             "sentinel1": status_for("sentinel1", "COPERNICUS_ENABLED", "COPERNICUS_CLIENT_ID"),
-            "osm": by_provider.get("osm") or by_provider.get("manual_import") or {"status": "Waiting for data"},
-            "manual_import": by_provider.get("manual_import") or {"status": "Waiting for data"},
+            "flood_imagery": status_for("sentinel1", "COPERNICUS_ENABLED", "COPERNICUS_CLIENT_ID"),
+            "osm": by_provider.get("osm") or by_provider.get("manual_import") or {"status": "Waiting for data", "live_state": "source_unavailable"},
+            "manual_import": by_provider.get("manual_import") or {"status": "Waiting for data", "live_state": "source_unavailable"},
         },
         "worker_jobs": [dict(j) for j in jobs],
         "model": model_info,

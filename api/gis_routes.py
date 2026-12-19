@@ -633,12 +633,15 @@ def create_road_obs_v2(body: RoadObsV2In, user=Depends(auth.require_roles("admin
     geo.validate_coords(body.latitude, body.longitude)
     if body.status == "passable" and body.confidence == "confirmed" and user["role"] not in ("admin", "command"):
         raise HTTPException(403, "Authorized command/admin inspection required to confirm reopening.")
+    effective_confidence = body.confidence
+    if body.status in ("closed", "flooded", "obstructed") and body.confidence == "confirmed" and user["role"] not in ("admin", "command"):
+        effective_confidence = "reported"
     now = store.utcnow_iso()
     oid = store.new_id("robs")
     with store.connect(True) as q:
         if body.incident_id:
             auth.check_incident_access(q, user, body.incident_id)
-        verified_by = user["id"] if body.confidence == "confirmed" and user["role"] in ("admin", "command") else None
+        verified_by = user["id"] if effective_confidence == "confirmed" and user["role"] in ("admin", "command") else None
         verified_at = now if verified_by else None
         if body.latitude is not None and body.longitude is not None:
             q(
@@ -646,7 +649,7 @@ def create_road_obs_v2(body: RoadObsV2In, user=Depends(auth.require_roles("admin
                    (id, edge_id, incident_id, status, confidence, affected_direction, vehicle_class, location_accuracy_m,
                     latitude, longitude, geom, observed_at, expires_at, notes, reported_by, verified_by, verified_at, version)
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,ST_SetSRID(ST_MakePoint(%s,%s),4326),%s,%s,%s,%s,%s,%s,1)""",
-                (oid, body.edge_id, body.incident_id, body.status, body.confidence, body.affected_direction, body.vehicle_class, body.location_accuracy_m, body.latitude, body.longitude, body.longitude, body.latitude, body.observed_at, body.expires_at, body.notes, user["id"], verified_by, verified_at),
+                (oid, body.edge_id, body.incident_id, body.status, effective_confidence, body.affected_direction, body.vehicle_class, body.location_accuracy_m, body.latitude, body.longitude, body.longitude, body.latitude, body.observed_at, body.expires_at, body.notes, user["id"], verified_by, verified_at),
             )
         else:
             q(
@@ -654,11 +657,11 @@ def create_road_obs_v2(body: RoadObsV2In, user=Depends(auth.require_roles("admin
                    (id, edge_id, incident_id, status, confidence, affected_direction, vehicle_class, location_accuracy_m,
                     observed_at, expires_at, notes, reported_by, verified_by, verified_at, version)
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1)""",
-                (oid, body.edge_id, body.incident_id, body.status, body.confidence, body.affected_direction, body.vehicle_class, body.location_accuracy_m, body.observed_at, body.expires_at, body.notes, user["id"], verified_by, verified_at),
+                (oid, body.edge_id, body.incident_id, body.status, effective_confidence, body.affected_direction, body.vehicle_class, body.location_accuracy_m, body.observed_at, body.expires_at, body.notes, user["id"], verified_by, verified_at),
             )
-        store.record_audit(q, actor_user_id=user["id"], actor_role=user["role"], incident_id=body.incident_id, action="road.changed", entity_type="road_observation", entity_id=oid, rationale=body.notes)
-        invalidation = {"invalidated_routes": [], "held_missions": [], "held_assignments": [], "released_reservations": []}
-        if body.status in ("closed", "flooded", "obstructed", "inspection_required"):
+        store.record_audit(q, actor_user_id=user["id"], actor_role=user["role"], incident_id=body.incident_id, action="road.changed" if effective_confidence == "confirmed" else "road.report_pending", entity_type="road_observation", entity_id=oid, rationale=body.notes)
+        invalidation = {"invalidated_routes": [], "held_missions": [], "held_assignments": [], "released_reservations": [], "held_reservations": [], "held_shipments": []}
+        if body.status in ("closed", "flooded", "obstructed", "inspection_required") and effective_confidence == "confirmed":
             invalidation = routing.invalidate_dependent_routes(
                 q,
                 edge_id=body.edge_id,
@@ -670,13 +673,13 @@ def create_road_obs_v2(body: RoadObsV2In, user=Depends(auth.require_roles("admin
             )
         pending_events = [
             {
-                "event_type": "road.changed",
+                "event_type": "road.changed" if effective_confidence == "confirmed" else "road.report_pending",
                 "scope_type": "incident" if body.incident_id else "staff",
                 "scope_id": body.incident_id or "all",
                 "entity_type": "road_observation",
                 "entity_id": oid,
                 "entity_version": 1,
-                "payload": {"edge_id": body.edge_id, "status": body.status},
+                "payload": {"edge_id": body.edge_id, "status": body.status, "confidence": effective_confidence},
             }
         ]
         # Recompute candidate alternatives in background for any held missions with confirmed origin and destination

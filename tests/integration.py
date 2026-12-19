@@ -295,15 +295,26 @@ def test_routing_invalidation_and_selective_replanning(client: TestClient, tmp: 
     res_w = client.post("/api/reservations", headers=_hdr(sup1), json={"incident_id": inc_id, "request_id": rrq_w["id"], "inventory_id": inv_water["id"], "quantity": 2, "route_version_id": rv1_id}).json()
     client.post(f"/api/reservations/{res_w['id']}/transition", headers=_hdr(sup1), json={"action": "issue", "version": 1, "reason": "Loaded onto Boat Team 1"})
 
-    # Record road obstruction on North Bridge -> holds ONLY Mission 1 & Assignment 1, releases unissued Food Kit, keeps Mission 2 & issued Water intact
-    obs = client.post(
+    # Rescue report of road obstruction stays pending human confirmation and must NOT close the road or release stock
+    pend = client.post(
         "/api/road-observations",
         headers=_hdr(res1),
+        json={"edge_id": bridge_edge, "incident_id": inc_id, "status": "flooded", "confidence": "confirmed", "observed_at": store.utcnow_iso(), "notes": "Field sighting pending officer review"},
+    ).json()
+    assert pend["pending_confirmation"] is True and pend["confidence"] == "reported"
+    assert pend["invalidation"]["held_missions"] == []
+    assert pend["invalidation"]["released_reservations"] == []
+
+    # Authorized officer confirms closure -> holds ONLY Mission 1 & Assignment 1, RETAINS unissued Food Kit (never auto-releases), keeps Mission 2 & issued Water intact
+    obs = client.post(
+        "/api/road-observations",
+        headers=_hdr(cmd),
         json={"edge_id": bridge_edge, "incident_id": inc_id, "status": "flooded", "confidence": "confirmed", "observed_at": store.utcnow_iso(), "notes": "Bridge submerged 1.2m"},
     ).json()
     assert m1["id"] in obs["invalidation"]["held_missions"]
     assert m2["id"] not in obs["invalidation"]["held_missions"]
-    assert len(obs["invalidation"]["released_reservations"]) == 1
+    assert obs["invalidation"]["released_reservations"] == []
+    assert len(obs["invalidation"]["held_reservations"]) == 1
 
     # Stale completion on held assignment 1 must fail with 409
     assert client.post(f"/api/assignments/{asg1['id']}/respond", headers=_hdr(res1), json={"action": "complete", "version": ack1["version"]}).status_code == 409
